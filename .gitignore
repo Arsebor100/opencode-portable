@@ -1,0 +1,16 @@
+# Сборка
+dist/
+launcher/payload/opencode.exe.tmp
+
+# Локальные данные портативного режима
+OpenCodePortableData/
+
+# ОС
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Редакторы
+.vscode/
+.idea/
+*.swp
