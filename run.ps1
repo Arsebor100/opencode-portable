@@ -4,13 +4,14 @@
 #   irm https://raw.githubusercontent.com/Arsebor100/opencode-portable/main/run.ps1 | iex
 #
 # Downloads the latest OpenCodePortable.exe from GitHub Releases into a
-# temporary folder, runs it in no-trace mode and deletes the temporary folder
-# afterwards. Chats can still be saved to the Desktop from inside the app.
+# temporary folder and runs it right here, in this same console window.
+# When you exit OpenCode, the temporary folder is deleted; nothing is left
+# on this PC except chats you chose to save to the Desktop.
 #
 # Environment variables (optional):
 #   OPENCODE_PORTABLE_REPO     override "owner/repo"
-#   OPENCODE_PORTABLE_VERSION  pin a release tag, e.g. v1.0.0
-#   OPENCODE_PORTABLE_ARGS     extra launcher arguments, e.g. "--work D:\proj"
+#   OPENCODE_PORTABLE_VERSION  pin a release tag, e.g. v0.2.0
+#   OPENCODE_PORTABLE_ARGS     extra launcher arguments, e.g. "--gui"
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -19,12 +20,8 @@ $Repo = "Arsebor100/opencode-portable"
 if ($env:OPENCODE_PORTABLE_REPO) { $Repo = $env:OPENCODE_PORTABLE_REPO }
 
 if ($Repo -like "YOUR_*") {
-    Write-Host ""
-    Write-Host "Set your GitHub repository first." -ForegroundColor Yellow
-    Write-Host "Either edit `$Repo in run.ps1, or run:" -ForegroundColor Yellow
-    Write-Host '  $env:OPENCODE_PORTABLE_REPO="owner/opencode-portable"' -ForegroundColor Yellow
-    Write-Host ""
-    exit 1
+    Write-Host "Set your GitHub repository in run.ps1 first." -ForegroundColor Yellow
+    return
 }
 
 $ver = $env:OPENCODE_PORTABLE_VERSION
@@ -54,8 +51,10 @@ try {
         $launcherArgs += $env:OPENCODE_PORTABLE_ARGS -split '\s+'
     }
 
-    $p = Start-Process -FilePath $exe -ArgumentList $launcherArgs -Wait -PassThru
-    $code = $p.ExitCode
+    # Same window: the launcher inherits this console (menu, TUI and the
+    # "press Enter" GUI wait all happen right here).
+    & $exe @launcherArgs
+    $code = $LASTEXITCODE
 }
 catch {
     Write-Host ""
@@ -63,8 +62,9 @@ catch {
     $code = 1
 }
 finally {
-    Start-Sleep -Milliseconds 800
+    Start-Sleep -Milliseconds 500
     Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-exit $code
+# No "exit" here on purpose: when pasted via irm|iex this script runs inside
+# your shell, and exiting would close your window. The shell just continues.

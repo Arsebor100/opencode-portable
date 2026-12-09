@@ -37,17 +37,6 @@ func askPath(prompt string) string {
 	return s
 }
 
-func askDefault(prompt, def string) string {
-	if def == "" {
-		return ask(prompt)
-	}
-	s := ask(fmt.Sprintf("%s [%s]: ", prompt, def))
-	if s == "" {
-		return def
-	}
-	return s
-}
-
 func confirm(question string, defaultYes bool) bool {
 	suffix := " [Y/n]: "
 	if !defaultYes {
@@ -132,25 +121,6 @@ func copyFile(src, dst string) error {
 	return err
 }
 
-func copyDirContents(src, dst string) error {
-	entries, err := os.ReadDir(src)
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		s := filepath.Join(src, e.Name())
-		d := filepath.Join(dst, e.Name())
-		if e.IsDir() {
-			if err := copyDirContents(s, d); err != nil {
-				return err
-			}
-		} else if err := copyFile(s, d); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 var badFileChars = regexp.MustCompile(`[<>:"/\\|?*\x00-\x1f]`)
 
 func slugify(s string, max int) string {
@@ -178,101 +148,6 @@ func humanBytes(n int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %cБ", float64(n)/float64(div), "КМГТ"[exp])
-}
-
-// stripJSONC removes // and /* */ comments plus trailing commas so encoding/json
-// can parse configs that were written as JSONC.
-func stripJSONC(b []byte) []byte {
-	out := make([]byte, 0, len(b))
-	inStr := false
-	esc := false
-	for i := 0; i < len(b); i++ {
-		c := b[i]
-		if inStr {
-			out = append(out, c)
-			if esc {
-				esc = false
-			} else if c == '\\' {
-				esc = true
-			} else if c == '"' {
-				inStr = false
-			}
-			continue
-		}
-		if c == '"' {
-			inStr = true
-			out = append(out, c)
-			continue
-		}
-		if c == '/' && i+1 < len(b) {
-			if b[i+1] == '/' {
-				for i < len(b) && b[i] != '\n' {
-					i++
-				}
-				if i < len(b) {
-					out = append(out, '\n')
-				}
-				continue
-			}
-			if b[i+1] == '*' {
-				i += 2
-				for i+1 < len(b) && !(b[i] == '*' && b[i+1] == '/') {
-					i++
-				}
-				i++
-				continue
-			}
-		}
-		out = append(out, c)
-	}
-	return removeTrailingCommas(out)
-}
-
-func removeTrailingCommas(b []byte) []byte {
-	out := make([]byte, 0, len(b))
-	inStr := false
-	esc := false
-	for i := 0; i < len(b); i++ {
-		c := b[i]
-		if inStr {
-			out = append(out, c)
-			if esc {
-				esc = false
-			} else if c == '\\' {
-				esc = true
-			} else if c == '"' {
-				inStr = false
-			}
-			continue
-		}
-		if c == '"' {
-			inStr = true
-			out = append(out, c)
-			continue
-		}
-		if c == ',' {
-			j := i + 1
-			for j < len(b) && (b[j] == ' ' || b[j] == '\t' || b[j] == '\r' || b[j] == '\n') {
-				j++
-			}
-			if j < len(b) && (b[j] == '}' || b[j] == ']') {
-				continue
-			}
-		}
-		out = append(out, c)
-	}
-	return out
-}
-
-func commandExists(name string) bool {
-	if name == "" {
-		return false
-	}
-	if strings.ContainsAny(name, `/\`) || filepath.IsAbs(name) {
-		return exists(name)
-	}
-	_, err := exec.LookPath(name)
-	return err == nil
 }
 
 func runCmd(path string, env []string, dir string, args ...string) (string, string, error) {
