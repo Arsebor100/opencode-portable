@@ -74,16 +74,20 @@ func serviceIsUp(oc string, env []string, workdir string) bool {
 }
 
 func startService(oc string, env []string, workdir string) error {
+	sp := startSpinner("Запуск локального сервера")
 	out, e, err := runCmd(oc, env, workdir, "service", "start")
 	if err != nil {
+		sp.stop("")
 		return fmt.Errorf("service start: %v %s", err, strings.TrimSpace(out+e))
 	}
 	for i := 0; i < 120; i++ {
 		if serviceIsUp(oc, env, workdir) {
+			sp.stop("🚀 Локальный сервер запущен")
 			return nil
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
+	sp.stop("")
 	return fmt.Errorf("сервер OpenCode не запустился за 30 секунд")
 }
 
@@ -245,11 +249,38 @@ func resolveOpenCode(exeDir, root string) (string, error) {
 	if st, err := os.Stat(dst); err == nil && st.Size() == int64(len(embeddedOpenCode)) {
 		return dst, nil
 	}
-	fmt.Printf("Распаковка OpenCode (%s)…\n", humanBytes(int64(len(embeddedOpenCode))))
-	if err := writeFileAtomic(dst, embeddedOpenCode, 0o755); err != nil {
+	fmt.Printf("📦 Распаковка OpenCode (%s)…\n", humanBytes(int64(len(embeddedOpenCode))))
+	if err := writeEmbedded(dst, embeddedOpenCode); err != nil {
 		return "", err
 	}
+	finishProgress("📦 Распаковка")
 	return dst, nil
+}
+
+// writeEmbedded writes the payload in chunks so the progress bar can move.
+func writeEmbedded(dst string, data []byte) error {
+	tmp := dst + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	const chunk = 1 << 20
+	for off := 0; off < len(data); off += chunk {
+		end := off + chunk
+		if end > len(data) {
+			end = len(data)
+		}
+		if _, err := f.Write(data[off:end]); err != nil {
+			_ = f.Close()
+			return err
+		}
+		progressBar(float64(end)/float64(len(data)), "📦 Распаковка")
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	_ = os.Remove(dst)
+	return os.Rename(tmp, dst)
 }
 
 func samePath(a, b string) bool {

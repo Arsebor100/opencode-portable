@@ -31,6 +31,7 @@ type options struct {
 	importChat    string
 	prompt        string
 	exportAll     bool
+	noUpdate      bool
 	noSave        bool
 	keep          bool
 	noBrowser     bool
@@ -90,6 +91,8 @@ func parseArgs() options {
 			o.prompt = strings.TrimPrefix(a, "--run=")
 		case a == "--export-all":
 			o.exportAll = true
+		case a == "--no-update":
+			o.noUpdate = true
 		case !strings.HasPrefix(a, "-") && o.work == "":
 			o.work = a
 		}
@@ -101,6 +104,12 @@ func main() {
 	restore := enableUTF8Console()
 	defer restore()
 
+	// A staged self-update ("<exe>.new" from a previous run or from
+	// opencode-ars.cmd) is swapped in and re-executed before anything else.
+	if applyPendingUpdate() {
+		return
+	}
+
 	opts := parseArgs()
 	if opts.version {
 		fmt.Printf("OpenCode Portable %s\n", buildVersion)
@@ -109,6 +118,10 @@ func main() {
 	if opts.help {
 		printHelp()
 		return
+	}
+
+	if !opts.noUpdate {
+		checkForUpdate()
 	}
 
 	err := run(opts)
@@ -145,6 +158,7 @@ func printHelp() {
   --no-save      не предлагать сохранять чаты
   --no-browser   не открывать браузер в GUI
   --keep         оставить данные после выхода (не удалять временную папку)
+  --no-update    не проверять новые версии при запуске
   --version, --help
 
 Режим данных определяется сам: съёмный диск — рядом с exe; C:\Arsebor100 —
@@ -235,7 +249,7 @@ func run(opts options) error {
 
 	fmt.Println()
 	fmt.Println("============================================================")
-	fmt.Printf("  OpenCode Portable %s\n", buildVersion)
+	typeLine(fmt.Sprintf("  🚀 OpenCode Portable %s", buildVersion))
 	if home {
 		fmt.Println("  Режим: ДОМАШНИЙ — всё хранится в C:\\Arsebor100\\opencode-ars")
 	} else if portable {
@@ -376,7 +390,7 @@ func promoteToHome(exePath string, root string) bool {
 	_ = os.WriteFile(filepath.Join(homeBaseDir, "opencode-ars.cmd"), []byte(arsCmdContent), 0o644)
 	addToUserPath(homeBaseDir)
 	fmt.Println()
-	fmt.Println("Готово: opencode-ars установлен со всем своим в " + homeBaseDir)
+	fmt.Println("🎉 Готово: opencode-ars установлен со всем своим в " + homeBaseDir)
 	fmt.Println("В новой консоли просто впишите:  opencode-ars")
 	fmt.Println("Удалить всё: закрыть OpenCode и удалить эту папку.")
 	return true
