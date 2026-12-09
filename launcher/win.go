@@ -3,7 +3,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -70,24 +69,6 @@ func enableUTF8Console() func() {
 			procSetConsoleCP.Call(inCP)
 		}
 	}
-}
-
-// readPassword reads a line with terminal echo disabled when possible.
-func readPassword(prompt string) (string, error) {
-	fmt.Print(prompt)
-	h := syscall.Handle(os.Stdin.Fd())
-	var mode uint32
-	ok, _, _ := procGetConsoleMode.Call(uintptr(h), uintptr(unsafe.Pointer(&mode)))
-	if ok == 0 {
-		s, err := readLine()
-		return s, err
-	}
-	const enableEchoInput = 0x0004
-	procSetConsoleMode.Call(uintptr(h), uintptr(mode&^enableEchoInput))
-	defer procSetConsoleMode.Call(uintptr(h), uintptr(mode))
-	s, err := readLine()
-	fmt.Println()
-	return s, err
 }
 
 func getDriveType(path string) uint32 {

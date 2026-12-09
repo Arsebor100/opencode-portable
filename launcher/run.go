@@ -97,8 +97,12 @@ func stopService(oc string, env []string, workdir string) {
 	}
 }
 
-func runTUI(oc string, env []string, workdir string) error {
-	cmd := exec.Command(oc)
+func runTUI(oc string, env []string, workdir string, continueChat bool) error {
+	args := []string{}
+	if continueChat {
+		args = append(args, "--continue")
+	}
+	cmd := exec.Command(oc, args...)
 	cmd.Env = env
 	cmd.Dir = workdir
 	cmd.Stdin = os.Stdin
@@ -133,7 +137,7 @@ func openBrowser(url string) error {
 	return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
 }
 
-// createFreshSession creates a new empty chat through the API and returns
+// createFreshSession creates a new empty chat through the server and returns
 // its creation time in milliseconds (0 when the server refused). Every GUI
 // launch starts from a fresh chat instead of resuming the previous one.
 func createFreshSession(oc string, env []string, workdir string) int64 {

@@ -22,26 +22,25 @@ var (
 var errUserExit = errors.New("user exit")
 
 type options struct {
-	cli          bool
-	gui          bool
+	cli           bool
+	gui           bool
+	continueChat  bool
 	forcePortable bool
-	forceTemp    bool
-	work         string
-	importConfig string
-	importChat   string
-	prompt       string
-	exportAll    bool
-	noSave       bool
-	keep         bool
-	noBrowser    bool
-	version      bool
-	help         bool
+	forceTemp     bool
+	work          string
+	importChat    string
+	prompt        string
+	exportAll     bool
+	noSave        bool
+	keep          bool
+	noBrowser     bool
+	version       bool
+	help          bool
 }
 
 type portableState struct {
-	WorkDir   string `json:"workdir,omitempty"`
-	Onboarded bool   `json:"onboarded,omitempty"`
-	LastMode  string `json:"lastMode,omitempty"`
+	WorkDir  string `json:"workdir,omitempty"`
+	LastMode string `json:"lastMode,omitempty"`
 }
 
 func parseArgs() options {
@@ -65,6 +64,8 @@ func parseArgs() options {
 			o.cli = true
 		case a == "--gui" || a == "--web":
 			o.gui = true
+		case a == "--continue" || a == "-c":
+			o.continueChat = true
 		case a == "--portable":
 			o.forcePortable = true
 		case a == "--temp":
@@ -79,10 +80,6 @@ func parseArgs() options {
 			o.work = next()
 		case strings.HasPrefix(a, "--work="):
 			o.work = strings.TrimPrefix(a, "--work=")
-		case a == "--import-config":
-			o.importConfig = next()
-		case strings.HasPrefix(a, "--import-config="):
-			o.importConfig = strings.TrimPrefix(a, "--import-config=")
 		case a == "--import-chat":
 			o.importChat = next()
 		case strings.HasPrefix(a, "--import-chat="):
@@ -131,25 +128,28 @@ func main() {
 }
 
 func printHelp() {
-	fmt.Print(`OpenCode Portable — один exe, который несёт внутри OpenCode.
+	fmt.Print(`OpenCode Portable — один exe с OpenCode внутри.
+Модель по умолчанию: Big Pickle, настройка не нужна.
 
 Использование:
-  OpenCodePortable.exe                 меню (CMD / GUI / импорт)
-  OpenCodePortable.exe --cli           сразу терминальный интерфейс
-  OpenCodePortable.exe --gui           сразу веб-интерфейс в браузере
-  OpenCodePortable.exe --work D:\proj  рабочая папка
-  OpenCodePortable.exe --portable      данные рядом с exe (для флешки)
-  OpenCodePortable.exe --temp          временный режим без следов
-  OpenCodePortable.exe --import-config file.json
-  OpenCodePortable.exe --import-chat session.json
-  OpenCodePortable.exe --run "сделай что-то"   один запрос без TUI
-  OpenCodePortable.exe --export-all    выгрузить все чаты в папку
+  OpenCodePortable.exe                  меню
+  OpenCodePortable.exe --cli            новый чат в терминале
+  OpenCodePortable.exe --continue       продолжить последний чат (терминал)
+  OpenCodePortable.exe --gui            новый чат в браузере
+  OpenCodePortable.exe --work D:\proj   рабочая папка (без этого — своя папка по умолчанию)
+  OpenCodePortable.exe --portable       данные рядом с exe (флешка)
+  OpenCodePortable.exe --temp           временный режим без следов
+  OpenCodePortable.exe --import-chat session.json   импортировать чат (JSON)
+  OpenCodePortable.exe --export-all     сохранить все чаты (JSON + Markdown)
+  OpenCodePortable.exe --run "запрос"   один запрос без TUI
   --no-save      не предлагать сохранять чаты
   --no-browser   не открывать браузер в GUI
   --keep         не удалять временные данные (отладка)
   --version, --help
 
-Если exe лежит на съёмном диске, портативный режим включается сам.
+Режим данных определяется сам: съёмный диск — рядом с exe; C:\Arsebor100 —
+папка C:\Arsebor100\opencode-ars (команда opencode-ars); иначе временная
+папка без следов.
 `)
 }
 
@@ -160,12 +160,15 @@ func run(opts options) error {
 	}
 	exeDir := filepath.Dir(exe)
 
-	portable, reason := detectPortable(exeDir, opts)
-	root, actualPortable, err := prepareRoot(exeDir, portable, opts)
+	portable, home, reason := detectMode(exeDir, opts)
+	root, actualPortable, err := prepareRoot(exeDir, portable, home, opts)
 	if err != nil {
 		return err
 	}
 	portable = actualPortable
+	if !portable {
+		home = false
+	}
 	env := portableEnv(root)
 
 	ocPath := ""
@@ -225,7 +228,9 @@ func run(opts options) error {
 	fmt.Println()
 	fmt.Println("============================================================")
 	fmt.Printf("  OpenCode Portable %s\n", buildVersion)
-	if portable {
+	if home {
+		fmt.Println("  Режим: ДОМАШНИЙ — всё хранится в C:\\Arsebor100\\opencode-ars")
+	} else if portable {
 		fmt.Println("  Режим: ФЛЕШКА / съёмный диск — данные рядом с exe")
 	} else {
 		fmt.Println("  Режим: ВРЕМЕННЫЙ — на компьютере не остаётся данных")
@@ -237,32 +242,7 @@ func run(opts options) error {
 	fmt.Println("============================================================")
 
 	st := loadState(root)
-	if !st.Onboarded && configLooksConfigured(configDir) {
-		st.Onboarded = true
-		saveState(root, st)
-	}
 
-	// In temp mode, offer to restore an opt-in profile from the Desktop.
-	if !portable && !st.Onboarded {
-		if profileExists() && confirm("Найден профиль OpenCode Portable на Рабочем столе. Загрузить конфиг и ключи?", true) {
-			if err := loadProfile(oc, env, root, configDir); err != nil {
-				fmt.Println("Профиль не загружен:", err)
-			} else {
-				st.Onboarded = true
-			}
-		}
-	}
-
-	if opts.importConfig != "" {
-		res, err := importConfigFile(opts.importConfig, configDir)
-		if err != nil {
-			return err
-		}
-		printImportResult(res)
-		st.Onboarded = true
-		saveState(root, st)
-		return nil
-	}
 	if opts.importChat != "" {
 		if err := importChatFile(oc, env, root, opts.importChat); err != nil {
 			return err
@@ -270,14 +250,9 @@ func run(opts options) error {
 		return nil
 	}
 
-	if !st.Onboarded {
-		if err := onboarding(oc, env, root, configDir); err != nil {
-			return err
-		}
-		st.Onboarded = true
-	}
-
-	workdir := chooseWorkDir(opts, st, portable, exeDir)
+	// No questions at all: Big Pickle works out of the box and the work
+	// folder is picked automatically (see chooseWorkDir).
+	workdir := chooseWorkDir(opts, st, portable, home, exeDir, root)
 	st.WorkDir = workdir
 	saveState(root, st)
 
@@ -287,6 +262,9 @@ func run(opts options) error {
 	if opts.exportAll {
 		return runExportAll(oc, env, workdir, root, portable)
 	}
+	if opts.continueChat && !opts.gui {
+		opts.cli = true
+	}
 	if opts.cli {
 		return runSession(oc, env, workdir, root, portable, st, "tui", opts)
 	}
@@ -295,7 +273,7 @@ func run(opts options) error {
 	}
 
 	for {
-		printMenu(portable, root, workdir, st)
+		printMenu(portable, home, root, workdir)
 		switch strings.TrimSpace(ask("Выбор: ")) {
 		case "1":
 			if err := runSession(oc, env, workdir, root, portable, st, "tui", opts); err != nil {
@@ -306,23 +284,19 @@ func run(opts options) error {
 				fmt.Println("Ошибка:", err)
 			}
 		case "3":
-			if err := importAnyJSON(oc, env, root, configDir, "config"); err != nil {
+			if err := importChatPrompt(oc, env, root); err != nil {
 				fmt.Println("Ошибка:", err)
 			}
 		case "4":
-			if err := importAnyJSON(oc, env, root, configDir, "chat"); err != nil {
+			if err := runExportAll(oc, env, workdir, root, portable); err != nil {
 				fmt.Println("Ошибка:", err)
 			}
 		case "5":
-			credentialsMenu(oc, env, workdir, configDir)
-		case "6":
-			workdir = promptWorkDir(workdir)
-			st.WorkDir = workdir
-			saveState(root, st)
-		case "7":
-			profileMenu(oc, env, root, configDir)
-		case "8":
-			_ = exec.Command("explorer.exe", root).Start()
+			o2 := opts
+			o2.continueChat = true
+			if err := runSession(oc, env, workdir, root, portable, st, "tui", o2); err != nil {
+				fmt.Println("Ошибка:", err)
+			}
 		case "0", "q", "exit", "выход":
 			if !portable && !opts.keep {
 				if !confirm("Временные данные будут удалены. Выйти?", true) {
@@ -338,27 +312,54 @@ func run(opts options) error {
 	}
 }
 
-func detectPortable(exeDir string, opts options) (bool, string) {
+// homeBaseDir is the permanent home install location on the owner's own PC:
+// everything (data, chats, the opencode-ars command) lives in this one
+// folder, so it can also be removed by deleting the folder.
+const homeBaseDir = `C:\Arsebor100\opencode-ars`
+
+// detectMode decides where data lives. Priority: explicit flags, removable
+// media (USB stick), then the permanent home folder under C:\Arsebor100,
+// otherwise a no-trace temp folder.
+func detectMode(exeDir string, opts options) (persistent bool, home bool, reason string) {
 	if opts.forceTemp {
-		return false, "Принудительно включён временный режим."
+		return false, false, "Принудительно включён временный режим."
 	}
 	if opts.forcePortable {
-		return true, "Принудительно включён портативный режим."
+		return true, false, "Принудительно включён портативный режим."
 	}
 	if exists(filepath.Join(exeDir, ".portable")) || exists(filepath.Join(exeDir, "OpenCodePortableData")) {
-		return true, "Найден маркер портативного режима."
+		return true, false, "Найден маркер портативного режима."
 	}
 	switch getDriveType(exeDir) {
 	case driveRemovable:
-		return true, "Съёмный диск определён автоматически."
+		return true, false, "Съёмный диск определён автоматически."
 	case driveRemote:
-		return true, "Сетевой диск определён автоматически."
+		return true, false, "Сетевой диск определён автоматически."
 	}
-	return false, ""
+	if isDir(`C:\Arsebor100`) {
+		return true, true, "Домашний режим — команда: opencode-ars"
+	}
+	return false, false, ""
 }
 
-func prepareRoot(exeDir string, portable bool, opts options) (string, bool, error) {
-	if portable {
+func prepareRoot(exeDir string, persistent bool, home bool, opts options) (string, bool, error) {
+	if home {
+		root := homeBaseDir
+		if err := ensureDirs(root); err != nil {
+			fmt.Println("Не могу писать в C:\\Arsebor100\\opencode-ars, переключаюсь во временный режим:", err)
+			r, e := os.MkdirTemp("", "opencode-portable-")
+			return r, false, e
+		}
+		test := filepath.Join(root, ".write-test")
+		if err := os.WriteFile(test, []byte("ok"), 0o644); err != nil {
+			fmt.Println("C:\\Arsebor100 только для чтения, переключаюсь во временный режим.")
+			r, e := os.MkdirTemp("", "opencode-portable-")
+			return r, false, e
+		}
+		_ = os.Remove(test)
+		return root, true, nil
+	}
+	if persistent {
 		root := filepath.Join(exeDir, "OpenCodePortableData")
 		if err := ensureDirs(root); err != nil {
 			fmt.Println("Не удалось писать рядом с exe, переключаюсь во временный режим:", err)
@@ -431,115 +432,6 @@ func saveState(root string, st portableState) {
 	_ = writeFileAtomic(statePath(root), append(data, '\n'), 0o644)
 }
 
-func configLooksConfigured(configDir string) bool {
-	p := configFilePath(configDir)
-	data, err := os.ReadFile(p)
-	if err != nil {
-		return false
-	}
-	a := strings.TrimSpace(string(data))
-	b := strings.TrimSpace(defaultConfig)
-	return a != "" && a != b
-}
-
-func findInstalledConfig() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	for _, name := range []string{"opencode.json", "opencode.jsonc"} {
-		p := filepath.Join(home, ".config", "opencode", name)
-		if exists(p) {
-			return p
-		}
-	}
-	return ""
-}
-
-func onboarding(oc string, env []string, root, configDir string) error {
-	fmt.Println()
-	fmt.Println("=== Первый запуск ===")
-	fmt.Println("Модель по умолчанию: Big Pickle — бесплатная, API-ключ не нужен.")
-	fmt.Println("Нажмите Enter, чтобы сразу работать. Остальное — по желанию:")
-	fmt.Println()
-	installed := findInstalledConfig()
-	opts := []string{
-		"Продолжить с Big Pickle (по умолчанию, без ключа)",
-	}
-	if installed != "" {
-		opts = append(opts, "Импортировать конфиг с этого компьютера ("+installed+")")
-	} else {
-		opts = append(opts, "Импортировать конфиг с этого компьютера — не найден")
-	}
-	opts = append(opts,
-		"Импортировать JSON вручную (opencode.json / session export)",
-		"Ввести API-ключ провайдера (если нужна другая модель)",
-		"Выход",
-	)
-	start := 1
-	for i, o := range opts {
-		fmt.Printf("  %d) %s\n", i+start, o)
-	}
-	fmt.Println()
-	choice := ask("Выбор [1]: ")
-	if choice == "" {
-		choice = "1"
-	}
-	switch choice {
-	case "1":
-		fmt.Println("Хорошо: работаем на Big Pickle без ключа. Каждый запуск — новый чат.")
-		return nil
-	case "2":
-		if installed == "" {
-			fmt.Println("Конфиг не найден. Выберите другой пункт.")
-			return onboarding(oc, env, root, configDir)
-		}
-		res, err := importConfigFile(installed, configDir)
-		if err != nil {
-			fmt.Println("Ошибка импорта:", err)
-			return onboarding(oc, env, root, configDir)
-		}
-		printImportResult(res)
-		return nil
-	case "3":
-		if err := importAnyJSON(oc, env, root, configDir, ""); err != nil {
-			fmt.Println("Ошибка:", err)
-			return onboarding(oc, env, root, configDir)
-		}
-		return nil
-	case "4":
-		if err := setupAPIKey(configDir); err != nil {
-			fmt.Println("Ошибка:", err)
-			return onboarding(oc, env, root, configDir)
-		}
-		return nil
-	case "5", "0":
-		return errUserExit
-	}
-	fmt.Println("Не понял выбор.")
-	return onboarding(oc, env, root, configDir)
-}
-
-func printImportResult(res *configImportResult) {
-	fmt.Println()
-	fmt.Println("Конфиг импортирован в портативную папку.")
-	if res.Rewritten > 0 {
-		fmt.Printf("  • переписано путей: %d\n", res.Rewritten)
-	}
-	if len(res.CopiedSecrets) > 0 {
-		fmt.Printf("  • скопировано ключей/файлов: %d\n", len(res.CopiedSecrets))
-	}
-	if len(res.Removed) > 0 {
-		fmt.Println("  • убрано несовместимое с этой машиной:")
-		for _, r := range res.Removed {
-			fmt.Println("      -", r)
-		}
-	}
-	if res.Backup != "" {
-		fmt.Println("  • бэкап старого конфига:", res.Backup)
-	}
-}
-
 func isSessionExport(data []byte) bool {
 	var m map[string]any
 	if json.Unmarshal(data, &m) != nil {
@@ -550,39 +442,21 @@ func isSessionExport(data []byte) bool {
 	return hasMessages && hasInfo
 }
 
-func importAnyJSON(oc string, env []string, root, configDir, kind string) error {
-	p := askPath("Путь к JSON (перетащите файл сюда): ")
+// importChatPrompt asks for a chat JSON export file and imports it. JSON
+// session exports are the only import format: configs are never imported.
+func importChatPrompt(oc string, env []string, root string) error {
+	p := askPath("Путь к JSON чата (session export, перетащите файл): ")
 	if p == "" {
 		return errors.New("путь не указан")
-	}
-	if isDir(p) {
-		res, err := importConfigFile(p, configDir)
-		if err != nil {
-			return err
-		}
-		printImportResult(res)
-		return nil
 	}
 	data, err := os.ReadFile(p)
 	if err != nil {
 		return err
 	}
-	session := isSessionExport(data)
-	if kind == "chat" {
-		session = true
+	if !isSessionExport(data) {
+		return fmt.Errorf("%s — это не экспорт чата OpenCode (нужны поля info и messages)", p)
 	}
-	if kind == "config" {
-		session = false
-	}
-	if session {
-		return importChatFile(oc, env, root, p)
-	}
-	res, err := importConfigFile(p, configDir)
-	if err != nil {
-		return err
-	}
-	printImportResult(res)
-	return nil
+	return importChatFile(oc, env, root, p)
 }
 
 func importChatFile(oc string, env []string, root, p string) error {
@@ -601,68 +475,49 @@ func importChatFile(oc string, env []string, root, p string) error {
 	return nil
 }
 
-func chooseWorkDir(opts options, st portableState, portable bool, exeDir string) string {
+// chooseWorkDir never asks the user to pick a folder. Priority: --work,
+// then the folder used last time, then the mode default (home:
+// <root>\work, USB: OpenCodeWork next to the exe, temp: OpenCodeWork on
+// the Desktop).
+func chooseWorkDir(opts options, st portableState, portable bool, home bool, exeDir string, root string) string {
 	if opts.work != "" {
-		p, err := filepath.Abs(opts.work)
-		if err == nil && isDir(p) {
+		if p, err := filepath.Abs(opts.work); err == nil && isDir(p) {
 			return p
 		}
 	}
 	if st.WorkDir != "" && isDir(st.WorkDir) {
 		return st.WorkDir
 	}
-	// Default workspace: the launcher's own folder on the Desktop. Created
-	// automatically; the user can still pick anything else (or --work).
-	def := filepath.Join(desktopDir(), "OpenCodeWork")
-	if err := ensureDir(def); err != nil {
-		def, _ = os.UserHomeDir()
+	def := ""
+	switch {
+	case home:
+		def = filepath.Join(root, "work")
+	case portable:
+		def = filepath.Join(exeDir, "OpenCodeWork")
+	default:
+		def = filepath.Join(desktopDir(), "OpenCodeWork")
 	}
-	fmt.Println()
-	fmt.Println("Папка проекта — где OpenCode будет работать с файлами.")
-	fmt.Println("По умолчанию: своя папка на Рабочем столе (OpenCodeWork).")
-	return promptWorkDir(def)
+	_ = ensureDir(def)
+	return def
 }
-
-func promptWorkDir(def string) string {
-	for {
-		p := askPath(fmt.Sprintf("Папка проекта (Enter = %s): ", def))
-		if p == "" {
-			p = def
-		}
-		p = strings.Trim(p, `"'`)
-		if p == "" {
-			continue
-		}
-		abs, err := filepath.Abs(p)
-		if err == nil && isDir(abs) {
-			return abs
-		}
-		fmt.Println("Папка не найдена:", p)
-		if !confirm("Попробовать снова?", true) {
-			return def
-		}
-	}
-}
-
-func printMenu(portable bool, root, workdir string, st portableState) {
+func printMenu(portable bool, home bool, root, workdir string) {
 	fmt.Println()
 	fmt.Println("------------------------------------------------------------")
-	if portable {
-		fmt.Println(" Режим: ФЛЕШКА (данные на съёмном диске)")
+	if home {
+		fmt.Println(" Режим: ДОМАШНИЙ (C:\\Arsebor100\\opencode-ars)")
+	} else if portable {
+		fmt.Println(" Режим: ФЛЕШКА (данные рядом с exe)")
 	} else {
 		fmt.Println(" Режим: ВРЕМЕННЫЙ (после выхода данных не останется)")
 	}
 	fmt.Println(" Данные: ", root)
 	fmt.Println(" Проект: ", workdir)
 	fmt.Println("------------------------------------------------------------")
-	fmt.Println("  1) CMD / TUI   — терминальный интерфейс")
-	fmt.Println("  2) GUI / Web   — открыть в браузере")
-	fmt.Println("  3) Импорт конфига (opencode.json)")
-	fmt.Println("  4) Импорт чата (session export JSON)")
-	fmt.Println("  5) Ключи / подключения")
-	fmt.Println("  6) Сменить папку проекта")
-	fmt.Println("  7) Профиль на Рабочий стол (сохранить/загрузить)")
-	fmt.Println("  8) Открыть папку данных")
+	fmt.Println("  1) CMD / TUI   — новый чат в терминале")
+	fmt.Println("  2) GUI / Web   — новый чат в браузере")
+	fmt.Println("  3) Импорт чата (JSON)")
+	fmt.Println("  4) Сохранить все чаты (JSON + Markdown)")
+	fmt.Println("  5) Продолжить последний чат (терминал)")
 	fmt.Println("  0) Выход")
 	fmt.Println("------------------------------------------------------------")
 }
@@ -740,13 +595,13 @@ func runSession(oc string, env []string, workdir, root string, portable bool, st
 		fmt.Println()
 		fmt.Println("Запуск OpenCode TUI. Для выхода используйте меню/кнопку внутри OpenCode.")
 		fmt.Println()
-		if err := runTUI(oc, env, workdir); err != nil {
+		if err := runTUI(oc, env, workdir, opts.continueChat); err != nil {
 			fmt.Println("OpenCode завершился с ошибкой:", err)
 		}
 	}
 
 	// The managed server may have been left running. Bring it up so we can
-	// query sessions through the API, then export and stop it.
+	// query sessions through the server, then export and stop it.
 	env = portableEnv(root)
 	_ = startService(oc, env, workdir)
 	if !opts.noSave {
@@ -756,80 +611,5 @@ func runSession(oc string, env []string, workdir, root string, portable bool, st
 
 	st.LastMode = mode
 	saveState(root, st)
-	return nil
-}
-
-func profileExists() bool {
-	return isDir(filepath.Join(desktopDir(), "OpenCodePortable", "profile"))
-}
-
-func profileDir() string {
-	return filepath.Join(desktopDir(), "OpenCodePortable", "profile")
-}
-
-func profileMenu(oc string, env []string, root, configDir string) {
-	for {
-		fmt.Println()
-		fmt.Println("=== Профиль на Рабочем столе ===")
-		fmt.Println("Профиль хранит конфиг и ключи, чтобы не вводить их каждый раз.")
-		fmt.Println("Внимание: в профиле лежат секреты в открытом виде.")
-		fmt.Println("  1) Сохранить текущий конфиг в профиль")
-		fmt.Println("  2) Загрузить профиль (перезапишет текущий конфиг)")
-		fmt.Println("  3) Показать путь профиля")
-		fmt.Println("  0) Назад")
-		switch ask("Выбор: ") {
-		case "1":
-			if err := saveProfile(oc, env, root, configDir); err != nil {
-				fmt.Println("Ошибка:", err)
-			} else {
-				fmt.Println("Профиль сохранён:", profileDir())
-			}
-		case "2":
-			if err := loadProfile(oc, env, root, configDir); err != nil {
-				fmt.Println("Ошибка:", err)
-			} else {
-				fmt.Println("Профиль загружен.")
-			}
-		case "3":
-			fmt.Println(profileDir())
-		case "0", "":
-			return
-		}
-	}
-}
-
-func saveProfile(oc string, env []string, root, configDir string) error {
-	dst := profileDir()
-	if err := ensureDir(dst); err != nil {
-		return err
-	}
-	if err := copyDirContents(configDir, dst); err != nil {
-		return err
-	}
-	out, _, err := runCmd(oc, env, root, "auth", "export")
-	if err == nil && strings.TrimSpace(out) != "" && strings.TrimSpace(out) != "[]" {
-		_ = os.WriteFile(filepath.Join(dst, "auth.json"), []byte(out), 0o600)
-	}
-	return nil
-}
-
-func loadProfile(oc string, env []string, root, configDir string) error {
-	src := profileDir()
-	if !isDir(src) {
-		return errors.New("профиль не найден")
-	}
-	if err := ensureDir(configDir); err != nil {
-		return err
-	}
-	if err := copyDirContents(src, configDir); err != nil {
-		return err
-	}
-	authFile := filepath.Join(src, "auth.json")
-	if exists(authFile) {
-		out, e, err := runCmd(oc, env, root, "auth", "import", authFile)
-		if err != nil {
-			return fmt.Errorf("auth import: %v %s", err, strings.TrimSpace(out+e))
-		}
-	}
 	return nil
 }
