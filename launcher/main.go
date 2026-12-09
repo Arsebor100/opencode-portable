@@ -178,6 +178,14 @@ func run(opts options) error {
 			if ocPath != "" {
 				stopService(ocPath, portableEnv(root), root)
 			}
+			if !portable && opts.keep {
+				// "Keep" means keep for good: install the permanent
+				// opencode-ars home copy right now (data, exe, command).
+				if !home {
+					promoteToHome(exe, root)
+				}
+				return
+			}
 			if !portable && !opts.keep {
 				removeAllRetry(root)
 			}
@@ -303,8 +311,7 @@ func run(opts options) error {
 					// delete as usual
 				} else {
 					opts.keep = true
-					fmt.Printf("Оставляю данные здесь: %s\n", root)
-					fmt.Println("Продолжить позже: запустите лаунчер с этой же папкой данных (OPENCODE_PORTABLE_ROOT).")
+					fmt.Println("Оставляю всё и ставлю домашнюю версию opencode-ars...")
 				}
 			}
 			normalExit = true
@@ -320,6 +327,70 @@ func run(opts options) error {
 // everything (data, chats, the opencode-ars command) lives in this one
 // folder, so it can also be removed by deleting the folder.
 const homeBaseDir = `C:\Arsebor100\opencode-ars`
+
+const arsCmdContent = "@echo off\r\n" +
+	"if exist \"%~dp0OpenCodePortable.exe.new\" move /y \"%~dp0OpenCodePortable.exe.new\" \"%~dp0OpenCodePortable.exe\" >nul 2>&1\r\n" +
+	"\"%~dp0OpenCodePortable.exe\" %*\r\n"
+
+// promoteToHome turns a kept temp run into the permanent home install:
+// copies this launcher exe, moves the session data over, writes the
+// opencode-ars command and registers the folder in the user PATH. On any
+// failure the data simply stays in the current root (nothing is deleted).
+func promoteToHome(exePath string, root string) bool {
+	fmt.Println("Установка opencode-ars в " + homeBaseDir + " ...")
+	if err := ensureDir(homeBaseDir); err != nil {
+		fmt.Printf("Не могу создать %s (%v).\nОставляю данные здесь: %s\n", homeBaseDir, err, root)
+		return false
+	}
+	homeExe := filepath.Join(homeBaseDir, "OpenCodePortable.exe")
+	if !samePath(exePath, homeExe) {
+		if err := copyFile(exePath, homeExe); err != nil {
+			// Home exe is running right now: stage the update as .new;
+			// opencode-ars.cmd swaps it in on the next launch.
+			if err2 := copyFile(exePath, homeExe+".new"); err2 != nil {
+				fmt.Printf("Не могу скопировать exe (%v / %v).\nОставляю данные здесь: %s\n", err, err2, root)
+				return false
+			}
+			fmt.Println("Домашний exe сейчас запущен — обновление применится при следующем запуске opencode-ars.")
+		} else {
+			_ = os.Remove(homeExe + ".new")
+		}
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		fmt.Printf("Не могу прочитать данные (%v).\nОставляю данные здесь: %s\n", err, root)
+		return false
+	}
+	for _, e := range entries {
+		src := filepath.Join(root, e.Name())
+		dst := filepath.Join(homeBaseDir, e.Name())
+		if samePath(src, dst) {
+			continue
+		}
+		if err := movePath(src, dst); err != nil {
+			fmt.Printf("Не могу перенести %s (%v).\nОставляю данные здесь: %s\n", e.Name(), err, root)
+			return false
+		}
+	}
+	_ = os.Remove(root)
+	_ = os.WriteFile(filepath.Join(homeBaseDir, "opencode-ars.cmd"), []byte(arsCmdContent), 0o644)
+	addToUserPath(homeBaseDir)
+	fmt.Println()
+	fmt.Println("Готово: opencode-ars установлен со всем своим в " + homeBaseDir)
+	fmt.Println("В новой консоли просто впишите:  opencode-ars")
+	fmt.Println("Удалить всё: закрыть OpenCode и удалить эту папку.")
+	return true
+}
+
+// addToUserPath registers dir in the per-user PATH so the command works in
+// any newly opened console. Best effort: failure only means the user adds
+// the folder to PATH by hand.
+func addToUserPath(dir string) {
+	script := "$p=[Environment]::GetEnvironmentVariable('Path','User');" +
+		"if(($p -split ';') -notcontains '" + dir + "'){" +
+		"[Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';')+';" + dir + "'), 'User')}"
+	_ = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).Run()
+}
 
 // detectMode decides where data lives. Priority: explicit flags, removable
 // media (USB stick), then the permanent home folder under C:\Arsebor100,

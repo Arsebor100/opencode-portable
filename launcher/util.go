@@ -150,6 +150,45 @@ func humanBytes(n int64) string {
 	return fmt.Sprintf("%.1f %cБ", float64(n)/float64(div), "КМГТ"[exp])
 }
 
+func copyTree(src, dst string) error {
+	st, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return copyFile(src, dst)
+	}
+	if err := ensureDir(dst); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := copyTree(filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// movePath moves src onto dst (replacing dst). Rename is instant on the
+// same volume; falls back to copy+delete across volumes.
+func movePath(src, dst string) error {
+	if exists(dst) {
+		removeAllRetry(dst)
+	}
+	if err := os.Rename(src, dst); err == nil {
+		return nil
+	}
+	if err := copyTree(src, dst); err != nil {
+		return err
+	}
+	removeAllRetry(src)
+	return nil
+}
+
 func runCmd(path string, env []string, dir string, args ...string) (string, string, error) {
 	cmd := exec.Command(path, args...)
 	cmd.Env = env
