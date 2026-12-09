@@ -247,7 +247,12 @@ func exportSessions(oc string, env []string, workdir string, since int64, destRo
 		}
 		title := s.Title
 		var ex sessionExport
-		if json.Unmarshal([]byte(out), &ex) == nil {
+		parsed := json.Unmarshal([]byte(out), &ex) == nil
+		if parsed && len(ex.Messages) == 0 {
+			// Fresh empty chat created at GUI launch — nothing to save.
+			continue
+		}
+		if parsed {
 			title = deriveTitle(&ex)
 		}
 		if strings.TrimSpace(title) == "" {

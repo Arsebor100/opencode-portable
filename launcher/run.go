@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -132,11 +133,44 @@ func openBrowser(url string) error {
 	return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
 }
 
-// runGUI starts the portable server, pairs a browser and waits until the user
-// presses Enter. The caller must stop the service after exporting chats.
-func runGUI(oc string, env []string, workdir string, noBrowser bool) error {
+// createFreshSession creates a new empty chat through the API and returns
+// its creation time in milliseconds (0 when the server refused). Every GUI
+// launch starts from a fresh chat instead of resuming the previous one.
+func createFreshSession(oc string, env []string, workdir string) int64 {
+	out, _, err := runCmd(oc, env, workdir, "api", "post", "/api/session", "--data", "{}")
+	if err != nil {
+		return 0
+	}
+	out = stripANSI(out)
+	start := strings.IndexByte(out, '{')
+	end := strings.LastIndexByte(out, '}')
+	if start < 0 || end <= start {
+		return 0
+	}
+	var resp struct {
+		Data struct {
+			Time struct {
+				Created int64 `json:"created"`
+			} `json:"time"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out[start:end+1]), &resp); err != nil {
+		return 0
+	}
+	return resp.Data.Time.Created
+}
+
+// runGUI starts the portable server, creates a fresh chat, pairs a browser
+// and waits until the user presses Enter. It returns the fresh chat's
+// creation time so the caller can exclude the still-empty chat from the
+// "save chats" offer. The caller must stop the service afterwards.
+func runGUI(oc string, env []string, workdir string, noBrowser bool) (int64, error) {
 	if err := startService(oc, env, workdir); err != nil {
-		return err
+		return 0, err
+	}
+	created := createFreshSession(oc, env, workdir)
+	if created > 0 {
+		fmt.Println("Создан новый чат.")
 	}
 	status, _, _ := runCmd(oc, env, workdir, "service", "status")
 	port := ""
@@ -153,11 +187,11 @@ func runGUI(oc string, env []string, workdir string, noBrowser bool) error {
 	}
 	out, e, err := runCmd(oc, env, workdir, pairArgs...)
 	if err != nil && strings.TrimSpace(out) == "" {
-		return fmt.Errorf("pair: %v %s", err, strings.TrimSpace(e))
+		return created, fmt.Errorf("pair: %v %s", err, strings.TrimSpace(e))
 	}
 	link := findConnectURL(out + "\n" + e)
 	if link == "" {
-		return fmt.Errorf("не нашёл ссылку подключения.\n%s", strings.TrimSpace(out+e))
+		return created, fmt.Errorf("не нашёл ссылку подключения.\n%s", strings.TrimSpace(out+e))
 	}
 	fmt.Println()
 	fmt.Println("GUI (веб-интерфейс) готов.")
@@ -176,7 +210,7 @@ func runGUI(oc string, env []string, workdir string, noBrowser bool) error {
 	fmt.Println("и нажмите Enter. Сервер будет остановлен, чаты предложат сохранить.")
 	fmt.Print("> ")
 	_, _ = readLine()
-	return nil
+	return created, nil
 }
 
 func resolveOpenCode(exeDir, root string) (string, error) {
