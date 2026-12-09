@@ -100,8 +100,12 @@ catch {
     $code = 1
 }
 finally {
-    Start-Sleep -Milliseconds 500
-    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    # Antivirus may hold the fresh exe for a few seconds; retry the delete
+    # a few times so no 280 MB temp copies are left behind.
+    for ($i = 0; $i -lt 6 -and (Test-Path $dir); $i++) {
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 700
+    }
 }
 
 # No "exit" here on purpose: when pasted via irm|iex this script runs inside
