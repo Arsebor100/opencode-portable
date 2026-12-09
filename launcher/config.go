@@ -12,9 +12,32 @@ import (
 
 const defaultConfig = `{
   "$schema": "https://opencode.ai/config.json",
+  "model": "opencode/big-pickle",
   "update": "disable",
   "snapshots": false
 }
+`
+
+// defaultAgentsMD is written into every fresh portable config. Keep it in
+// sync with the launcher behaviour: free Big Pickle model by default, a new
+// chat per launch, JSON as the canonical chat format, Desktop work folder,
+// and agent-desktop may only be installed into the portable temp/tools area.
+const defaultAgentsMD = `# OpenCode Portable — правила
+
+- Модель по умолчанию: ` + "`opencode/big-pickle`" + ` (бесплатная, API-ключ не нужен). Не спрашивай ключи и не предлагай платные провайдеры, пока пользователь сам не попросит другую модель.
+- Каждый запуск создаёт новый чат. Продолжай старый только если пользователь явно попросит.
+- Рабочая папка по умолчанию: папка ` + "`OpenCodeWork`" + ` на Рабочем столе (можно сменить через ` + "`--work`" + ` или меню лаунчера, пункт 6).
+- Формат чатов: JSON-экспорт OpenCode (` + "`session export`" + `) — главный формат; Markdown для чтения делает лаунчер.
+
+## agent-desktop (инструменты рабочего стола)
+
+Если задача требует agent-desktop, а его нет в PATH или MCP не подключён:
+
+- Ставь его ТОЛЬКО в портативную папку: ` + "`%TMP%\\agent-desktop`" + ` или ` + "`<корень портативного режима>\\tools\\agent-desktop`" + `.
+- Способ: ` + "`pip install --target <папка> agent-desktop`" + `, ` + "`npm install --prefix <папка> agent-desktop`" + ` или скачай готовый бинарник в эту папку.
+- Никаких глобальных установок, никаких прав администратора, ничего в систему и в домашние папки обычного OpenCode.
+- После установки пропиши путь к исполняемому файлу в MCP-конфиг (` + "`mcp.servers.agent-desktop.command`" + `) и используй дальше.
+- Если поставить не получилось (нет сети и т.п.) — честно скажи пользователю и продолжай без него.
 `
 
 var fileRefRe = regexp.MustCompile(`\{file:([^}]+)\}`)
@@ -25,10 +48,19 @@ func ensureConfig(configDir string) error {
 	}
 	jsonPath := filepath.Join(configDir, "opencode.json")
 	jsoncPath := filepath.Join(configDir, "opencode.jsonc")
-	if exists(jsonPath) || exists(jsoncPath) {
-		return nil
+	if !exists(jsonPath) && !exists(jsoncPath) {
+		if err := os.WriteFile(jsonPath, []byte(defaultConfig), 0o644); err != nil {
+			return err
+		}
 	}
-	return os.WriteFile(jsonPath, []byte(defaultConfig), 0o644)
+	// Portable rules for the agent (Big Pickle default, agent-desktop only
+	// into the portable temp/tools folder, etc.). Never overwrite a user's
+	// own AGENTS.md from an imported config.
+	agentsPath := filepath.Join(configDir, "AGENTS.md")
+	if !exists(agentsPath) {
+		_ = os.WriteFile(agentsPath, []byte(defaultAgentsMD), 0o644)
+	}
+	return nil
 }
 
 func configFilePath(configDir string) string {
@@ -205,10 +237,8 @@ func importConfigFile(src, configDir string) (*configImportResult, error) {
 		copyDirMissing(d, filepath.Join(configDir, "secrets"))
 	}
 	if p := filepath.Join(srcDir, "AGENTS.md"); exists(p) {
-		dst := filepath.Join(configDir, "AGENTS.md")
-		if !exists(dst) {
-			_ = copyFile(p, dst)
-		}
+		// An explicit config import wins over the generated portable rules.
+		_ = copyFile(p, filepath.Join(configDir, "AGENTS.md"))
 	}
 
 	if err := ensureDir(configDir); err != nil {

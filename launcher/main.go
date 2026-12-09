@@ -459,10 +459,13 @@ func findInstalledConfig() string {
 func onboarding(oc string, env []string, root, configDir string) error {
 	fmt.Println()
 	fmt.Println("=== Первый запуск ===")
-	fmt.Println("Нужно настроить доступ к модели. Варианты:")
+	fmt.Println("Модель по умолчанию: Big Pickle — бесплатная, API-ключ не нужен.")
+	fmt.Println("Нажмите Enter, чтобы сразу работать. Остальное — по желанию:")
 	fmt.Println()
 	installed := findInstalledConfig()
-	opts := []string{}
+	opts := []string{
+		"Продолжить с Big Pickle (по умолчанию, без ключа)",
+	}
 	if installed != "" {
 		opts = append(opts, "Импортировать конфиг с этого компьютера ("+installed+")")
 	} else {
@@ -470,8 +473,7 @@ func onboarding(oc string, env []string, root, configDir string) error {
 	}
 	opts = append(opts,
 		"Импортировать JSON вручную (opencode.json / session export)",
-		"Ввести API-ключ провайдера",
-		"Продолжить без настройки (потом /connect внутри OpenCode)",
+		"Ввести API-ключ провайдера (если нужна другая модель)",
 		"Выход",
 	)
 	start := 1
@@ -485,6 +487,9 @@ func onboarding(oc string, env []string, root, configDir string) error {
 	}
 	switch choice {
 	case "1":
+		fmt.Println("Хорошо: работаем на Big Pickle без ключа. Каждый запуск — новый чат.")
+		return nil
+	case "2":
 		if installed == "" {
 			fmt.Println("Конфиг не найден. Выберите другой пункт.")
 			return onboarding(oc, env, root, configDir)
@@ -496,20 +501,17 @@ func onboarding(oc string, env []string, root, configDir string) error {
 		}
 		printImportResult(res)
 		return nil
-	case "2":
+	case "3":
 		if err := importAnyJSON(oc, env, root, configDir, ""); err != nil {
 			fmt.Println("Ошибка:", err)
 			return onboarding(oc, env, root, configDir)
 		}
 		return nil
-	case "3":
+	case "4":
 		if err := setupAPIKey(configDir); err != nil {
 			fmt.Println("Ошибка:", err)
 			return onboarding(oc, env, root, configDir)
 		}
-		return nil
-	case "4":
-		fmt.Println("Хорошо. Внутри OpenCode введите /connect и выберите провайдера.")
 		return nil
 	case "5", "0":
 		return errUserExit
@@ -609,17 +611,15 @@ func chooseWorkDir(opts options, st portableState, portable bool, exeDir string)
 	if st.WorkDir != "" && isDir(st.WorkDir) {
 		return st.WorkDir
 	}
-	def := ""
-	cwd, _ := os.Getwd()
-	if portable {
-		def = exeDir
-	} else if cwd != "" && !strings.EqualFold(cwd, exeDir) {
-		def = cwd
-	} else {
+	// Default workspace: the launcher's own folder on the Desktop. Created
+	// automatically; the user can still pick anything else (or --work).
+	def := filepath.Join(desktopDir(), "OpenCodeWork")
+	if err := ensureDir(def); err != nil {
 		def, _ = os.UserHomeDir()
 	}
 	fmt.Println()
 	fmt.Println("Папка проекта — где OpenCode будет работать с файлами.")
+	fmt.Println("По умолчанию: своя папка на Рабочем столе (OpenCodeWork).")
 	return promptWorkDir(def)
 }
 
@@ -726,9 +726,15 @@ func runSession(oc string, env []string, workdir, root string, portable bool, st
 	}
 
 	if mode == "gui" {
-		if err := runGUI(oc, env, workdir, opts.noBrowser); err != nil {
+		created, err := runGUI(oc, env, workdir, opts.noBrowser)
+		if err != nil {
 			stopService(oc, env, workdir)
 			return err
+		}
+		// The fresh (still empty) chat must not be offered as a chat to save;
+		// once the user writes in it, its updated time moves past this point.
+		if created+1 > start {
+			start = created + 1
 		}
 	} else {
 		fmt.Println()
