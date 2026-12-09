@@ -543,7 +543,14 @@ func importChatFile(oc string, env []string, root, p string) error {
 	if st := loadState(root); st.WorkDir != "" {
 		workdir = st.WorkDir
 	}
+	// The import CLI auto-starts the managed service if needed. Point it at
+	// a random free port first, otherwise a fresh portable config defaults
+	// to port 28894 and collides with the host's own OpenCode service.
+	if _, err := configureService(oc, env, workdir); err != nil {
+		return err
+	}
 	out, e, err := runCmd(oc, env, workdir, "session", "import", p, "--directory", workdir)
+	stopService(oc, env, workdir)
 	if err != nil {
 		return fmt.Errorf("%v %s", err, strings.TrimSpace(out+e))
 	}
