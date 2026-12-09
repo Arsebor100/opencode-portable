@@ -144,7 +144,7 @@ func printHelp() {
   OpenCodePortable.exe --run "запрос"   один запрос без TUI
   --no-save      не предлагать сохранять чаты
   --no-browser   не открывать браузер в GUI
-  --keep         не удалять временные данные (отладка)
+  --keep         оставить данные после выхода (не удалять временную папку)
   --version, --help
 
 Режим данных определяется сам: съёмный диск — рядом с exe; C:\Arsebor100 —
@@ -299,8 +299,12 @@ func run(opts options) error {
 			}
 		case "0", "q", "exit", "выход":
 			if !portable && !opts.keep {
-				if !confirm("Временные данные будут удалены. Выйти?", true) {
-					continue
+				if confirm("Удалить временные данные при выходе?", true) {
+					// delete as usual
+				} else {
+					opts.keep = true
+					fmt.Printf("Оставляю данные здесь: %s\n", root)
+					fmt.Println("Продолжить позже: запустите лаунчер с этой же папкой данных (OPENCODE_PORTABLE_ROOT).")
 				}
 			}
 			normalExit = true
@@ -399,6 +403,10 @@ func cleanupStaleTemp(current string) {
 	cutoff := time.Now().Add(-24 * time.Hour)
 	for _, e := range entries {
 		if !e.IsDir() || !strings.HasPrefix(e.Name(), "opencode-portable-") {
+			continue
+		}
+		if e.Name() == "opencode-portable-keep" {
+			// The stable folder used by run.ps1 keep mode: never auto-delete.
 			continue
 		}
 		p := filepath.Join(tmp, e.Name())

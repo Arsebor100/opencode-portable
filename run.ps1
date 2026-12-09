@@ -9,6 +9,9 @@
 # on this PC except chats you chose to save to the Desktop.
 #
 # Environment variables (optional):
+#   OPENCODE_PORTABLE_KEEP       set to 1 to KEEP everything after exit
+#                                (stable folder %TEMP%\opencode-portable-keep,
+#                                re-running the command continues there)
 #   OPENCODE_PORTABLE_REPO     override "owner/repo"
 #   OPENCODE_PORTABLE_VERSION  pin a release tag, e.g. v0.2.0
 #   OPENCODE_PORTABLE_ARGS     extra launcher arguments, e.g. "--gui"
@@ -89,6 +92,19 @@ try {
         $launcherArgs += $env:OPENCODE_PORTABLE_ARGS -split '\s+'
     }
 
+    # KEEP mode: leave the data behind instead of deleting it on exit.
+    # Data goes to a stable folder so the same command later continues
+    # exactly where you stopped (sessions, config, chats all preserved).
+    $keep = ($env:OPENCODE_PORTABLE_KEEP -eq '1') -or ($launcherArgs -contains '--keep')
+    if ($keep) {
+        if ($launcherArgs -notcontains '--keep') { $launcherArgs += '--keep' }
+        if (-not $env:OPENCODE_PORTABLE_ROOT) {
+            $env:OPENCODE_PORTABLE_ROOT = Join-Path $env:TEMP 'opencode-portable-keep'
+        }
+        Write-Host "KEEP mode: data will stay in $env:OPENCODE_PORTABLE_ROOT" -ForegroundColor Green
+        Write-Host "Re-run this same command any time to continue there." -ForegroundColor Green
+    }
+
     # Same window: the launcher inherits this console (menu, TUI and the
     # "press Enter" GUI wait all happen right here).
     & $exe @launcherArgs
@@ -100,11 +116,19 @@ catch {
     $code = 1
 }
 finally {
-    # Antivirus may hold the fresh exe for a few seconds; retry the delete
-    # a few times so no 280 MB temp copies are left behind.
-    for ($i = 0; $i -lt 6 -and (Test-Path $dir); $i++) {
-        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 700
+    if ($keep) {
+        Write-Host ""
+        Write-Host "Kept (not deleted):" -ForegroundColor Green
+        Write-Host "  launcher exe: $exe"
+        Write-Host "  data folder:  $env:OPENCODE_PORTABLE_ROOT"
+        Write-Host "Delete those two paths any time to remove everything."
+    } else {
+        # Antivirus may hold the fresh exe for a few seconds; retry the delete
+        # a few times so no 280 MB temp copies are left behind.
+        for ($i = 0; $i -lt 6 -and (Test-Path $dir); $i++) {
+            Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 700
+        }
     }
 }
 
