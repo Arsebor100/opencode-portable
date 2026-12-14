@@ -134,7 +134,23 @@ func slugify(s string, max int) string {
 	if len(r) > max {
 		r = r[:max]
 	}
-	return strings.Trim(string(r), " ._")
+	out := strings.Trim(string(r), " ._")
+	if out == "" {
+		out = "chat"
+	}
+	// Windows reserved device names are invalid as filenames.
+	upper := strings.ToUpper(out)
+	base := upper
+	if dot := strings.IndexByte(base, '.'); dot >= 0 {
+		base = base[:dot]
+	}
+	switch base {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		out = "_" + out
+	}
+	return out
 }
 
 func humanBytes(n int64) string {
@@ -147,7 +163,12 @@ func humanBytes(n int64) string {
 		div *= unit
 		exp++
 	}
-	return fmt.Sprintf("%.1f %cБ", float64(n)/float64(div), "КМГТ"[exp])
+	units := []string{"К", "М", "Г", "Т"}
+	u := "?"
+	if exp >= 0 && exp < len(units) {
+		u = units[exp]
+	}
+	return fmt.Sprintf("%.1f %sБ", float64(n)/float64(div), u)
 }
 
 func copyTree(src, dst string) error {
@@ -189,6 +210,42 @@ func movePath(src, dst string) error {
 	return nil
 }
 
+// movePathNoReplace moves src to dst but refuses to overwrite an existing dst.
+// This prevents promote/merge operations from destroying an existing install.
+func movePathNoReplace(src, dst string) error {
+	if exists(dst) {
+		return fmt.Errorf("destination already exists: %s", dst)
+	}
+	if err := ensureDir(filepath.Dir(dst)); err != nil {
+		return err
+	}
+	if err := os.Rename(src, dst); err == nil {
+		return nil
+	}
+	// Cross-volume: copy first, only delete src after a verified copy.
+	if err := copyTree(src, dst); err != nil {
+		_ = removeAllRetryErr(dst) // clean partial copy
+		return err
+	}
+	removeAllRetry(src)
+	return nil
+}
+
+func removeAllRetryErr(path string) error {
+	for i := 0; i < 8; i++ {
+		_ = os.RemoveAll(path)
+		if !exists(path) {
+			return nil
+		}
+		time.Sleep(time.Duration(150*(i+1)) * time.Millisecond)
+	}
+	_ = exec.Command("cmd", "/c", "rmdir", "/s", "/q", path).Run()
+	if exists(path) {
+		return fmt.Errorf("could not remove %s", path)
+	}
+	return nil
+}
+
 func runCmd(path string, env []string, dir string, args ...string) (string, string, error) {
 	cmd := exec.Command(path, args...)
 	cmd.Env = env
@@ -203,7 +260,8 @@ func runCmd(path string, env []string, dir string, args ...string) (string, stri
 }
 
 func timestamp() string {
-	return time.Now().Format("2006-01-02_15-04-05")
+	// Nanoseconds avoid collisions when two exports happen within the same second.
+	return time.Now().Format("2006-01-02_15-04-05.000000000")
 }
 
 func formatMillis(ms int64) string {

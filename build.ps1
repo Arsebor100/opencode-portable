@@ -17,6 +17,7 @@
 [CmdletBinding()]
 param(
     [string]$Version = "",
+    [string]$BuildVersion = "",
     [string]$OpenCodeExe = "",
     [string]$ZipPath = "",
     [string]$Output = "dist\OpenCodePortable.exe",
@@ -110,14 +111,13 @@ try {
     Write-Step "Embedding OpenCode ($([math]::Round($sourceSize / 1MB, 1)) MB)"
     Copy-Item -LiteralPath $sourceExe -Destination $payloadPath -Force
 
-    if (-not $Version -or $Version -eq "latest") {
-        $Version = Get-LocalVersion
-    }
+        $resolvedBuildVersion = $BuildVersion
+    if (-not $resolvedBuildVersion) { $resolvedBuildVersion = Get-LocalVersion }
     $commit = Get-Commit
-    $ldflags = "-s -w -X main.buildVersion=$Version"
+    $ldflags = "-s -w -X main.buildVersion=$resolvedBuildVersion"
     if ($commit) { $ldflags += " -X main.buildCommit=$commit" }
 
-    Write-Step "Building launcher (version $Version)"
+    Write-Step "Building launcher (version $resolvedBuildVersion, upstream OpenCode $Version)" 
     Push-Location $launcherDir
     try {
         & go build -trimpath -ldflags $ldflags -o $outAbs .

@@ -5,7 +5,13 @@
 
 ## Запуск в одну команду (любой ПК, в этом же окне)
 
-В PowerShell:
+В PowerShell (короткая команда):
+
+```powershell
+irm is.gd/ocars | iex
+```
+
+То же самое, полная ссылка:
 
 ```powershell
 irm https://raw.githubusercontent.com/Arsebor100/opencode-portable/main/run.ps1 | iex
@@ -28,11 +34,17 @@ irm https://raw.githubusercontent.com/Arsebor100/opencode-portable/main/run.ps1 
 Удалить оставленное — просто стереть эту папку (и папку с exe,
 путь к ней скрипт печатает при выходе). В самом лаунчере при выходе
 во временном режиме спрашивается, удалять данные или оставить;
-флаг `--keep` делает то же самое без вопроса. Выбрав «оставить»,
-лаунчер сразу ставит постоянную домашнюю версию: копирует exe и все
-данные в `C:\Arsebor100\opencode-ars`, создаёт команду `opencode-ars`
-и добавляет папку в PATH — дальше просто `opencode-ars` в новой
-консоли (или `opencode-ars --continue`, чтобы продолжить).
+флаг `--keep` оставляет данные без удаления.
+
+Если хотите именно постоянную домашнюю установку `opencode-ars` в
+`C:\Arsebor100\opencode-ars` (команда `opencode-ars` в новой консоли),
+запустите с `--install-home`:
+
+```powershell
+$env:OPENCODE_PORTABLE_KEEP=1
+$env:OPENCODE_PORTABLE_ARGS='--install-home'
+irm https://raw.githubusercontent.com/Arsebor100/opencode-portable/main/run.ps1 | iex
+```
 
 ## Свой ПК: всё в C:\Arsebor100\opencode-ars
 
@@ -98,7 +110,7 @@ OpenCodePortable.exe --temp           временный режим без сл�
 OpenCodePortable.exe --import-chat session.json
 OpenCodePortable.exe --export-all
 OpenCodePortable.exe --run "запрос"   один запрос без TUI
-  --no-save --no-browser --keep --version --help
+  --no-save --no-browser --keep --install-home --no-update --version --help
 ```
 
 ## Сборка
@@ -112,8 +124,9 @@ cd opencode-portable
 ```
 
 Скачает официальный OpenCode, вставит его в лаунчер, результат —
-`dist\OpenCodePortable.exe` (~280 МБ). Теги `v*` собирает GitHub
-Actions автоматически.
+`dist\OpenCodePortable.exe` (~280 МБ). Сборка в GitHub Actions
+запускается вручную (workflow `Release`), а релиз публикуется после
+проверки размера и SHA-256.
 
 ## Прочее
 

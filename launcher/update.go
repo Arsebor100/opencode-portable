@@ -80,6 +80,19 @@ func applyPendingUpdate() bool {
 	if err != nil || st.IsDir() || st.Size() < 1024*1024 {
 		return false
 	}
+	// If a checksum sidecar exists, verify before applying (defense-in-depth).
+	if sumBytes, err := os.ReadFile(newPath + ".sha256"); err == nil {
+		fields := strings.Fields(string(sumBytes))
+		if len(fields) > 0 {
+			got, err := sha256Of(newPath)
+			if err != nil || !strings.EqualFold(got, fields[0]) {
+				fmt.Println("⚠️ Найдено обновление, но контрольная сумма не совпала — удаляю его.")
+				_ = os.Remove(newPath)
+				_ = os.Remove(newPath + ".sha256")
+				return false
+			}
+		}
+	}
 	oldPath := exe + ".old"
 	_ = os.Remove(oldPath)
 	if err := os.Rename(exe, oldPath); err != nil {
@@ -89,6 +102,7 @@ func applyPendingUpdate() bool {
 		_ = os.Rename(oldPath, exe)
 		return false
 	}
+	_ = os.Remove(newPath + ".sha256")
 	typeLine("✨ Обновление применено, перезапускаюсь...")
 	cmd := exec.Command(exe, os.Args[1:]...)
 	cmd.Stdin = os.Stdin
@@ -96,6 +110,9 @@ func applyPendingUpdate() bool {
 	cmd.Stderr = os.Stderr
 	cmd.Env = os.Environ()
 	if err := cmd.Start(); err != nil {
+		// Roll back to the old exe so next launch is consistent.
+		_ = os.Remove(exe)
+		_ = os.Rename(oldPath, exe)
 		fmt.Println("Не удалось перезапуститься:", err)
 		fmt.Println("Запустите", filepath.Base(exe), "ещё раз вручную.")
 		return false
@@ -154,6 +171,8 @@ func checkForUpdate() {
 		_ = os.Remove(dst)
 		return
 	}
+	// Sidecar lets the next launch re-verify before swapping.
+	_ = os.WriteFile(dst+".sha256", []byte(shaHex+"  "+updateAsset+"\n"), 0o644)
 	fmt.Println("✅ Обновление готово и проверено. Закройте программу и запустите снова — новая версия применится сама.")
 }
 

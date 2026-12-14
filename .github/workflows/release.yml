@@ -35,15 +35,18 @@ jobs:
 
       - name: Build OpenCodePortable.exe
         shell: pwsh
+        env:
+          OPENCODE_UPSTREAM_VERSION: ${{ inputs.opencode_version }}
+          OPENCODE_BASELINE: ${{ inputs.baseline }}
         run: |
-          $ver = "${{ inputs.opencode_version }}"
+          $ver = $env:OPENCODE_UPSTREAM_VERSION
           if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "latest" }
 
           $params = @{
             Version = $ver
             Output  = "dist/OpenCodePortable.exe"
           }
-          if ("${{ inputs.baseline }}" -eq "true") { $params.Baseline = $true }
+          if ($env:OPENCODE_BASELINE -eq "true") { $params.Baseline = $true }
 
           ./build.ps1 @params
 

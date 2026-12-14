@@ -245,9 +245,17 @@ func exportSessions(oc string, env []string, workdir string, since int64, destRo
 			}
 			continue
 		}
+		// opencode may print logs/ANSI before the JSON payload.
+		clean := stripANSI(out)
+		jsonBytes := []byte(clean)
+		start := strings.IndexByte(clean, '{')
+		end := strings.LastIndexByte(clean, '}')
+		if start >= 0 && end > start {
+			jsonBytes = []byte(clean[start : end+1])
+		}
 		title := s.Title
 		var ex sessionExport
-		parsed := json.Unmarshal([]byte(out), &ex) == nil
+		parsed := json.Unmarshal(jsonBytes, &ex) == nil
 		if parsed && len(ex.Messages) == 0 {
 			// Fresh empty chat created at GUI launch — nothing to save.
 			continue
@@ -259,11 +267,11 @@ func exportSessions(oc string, env []string, workdir string, since int64, destRo
 			title = "chat"
 		}
 		base := slugify(title, 60) + "_" + shortID(s.ID)
-		if err := os.WriteFile(filepath.Join(runDir, base+".json"), []byte(out), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(runDir, base+".json"), jsonBytes, 0o600); err != nil {
 			fmt.Println("  ! запись JSON:", err)
 			continue
 		}
-		if md, err := renderMarkdown([]byte(out)); err == nil {
+		if md, err := renderMarkdown(jsonBytes); err == nil {
 			_ = os.WriteFile(filepath.Join(runDir, base+".md"), []byte(md), 0o600)
 		} else {
 			fmt.Println("  ! markdown:", err)
@@ -284,7 +292,14 @@ func chatsDest(portable bool, root string) string {
 // offerSaveChats asks the user and exports the sessions touched in this run.
 func offerSaveChats(oc string, env []string, workdir string, since int64, portable bool, root string) {
 	infos, err := listSessions(oc, env, workdir)
-	if err != nil || len(infos) == 0 {
+	if err != nil {
+		fmt.Println("Не удалось получить список чатов для сохранения:", err)
+		if !portable {
+			fmt.Println("Данные этой сессии ещё в папке:", root)
+		}
+		return
+	}
+	if len(infos) == 0 {
 		return
 	}
 	infos = filterSessions(infos, since)
@@ -301,11 +316,13 @@ func offerSaveChats(oc string, env []string, workdir string, since int64, portab
 	}
 	if !confirm("Сохранить чаты перед выходом?", true) {
 		if !portable {
-			if !confirm("Временные данные будут удалены. Точно не сохранять?", false) {
+			if confirm("Временные данные будут удалены. Точно не сохранять?", false) {
 				return
 			}
+			// User changed their mind — save.
+		} else {
+			return
 		}
-		return
 	}
 	dest := chatsDest(portable, root)
 	n, runDir, err := exportSessions(oc, env, workdir, since, dest)

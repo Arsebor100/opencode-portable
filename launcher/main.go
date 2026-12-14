@@ -34,6 +34,7 @@ type options struct {
 	noUpdate      bool
 	noSave        bool
 	keep          bool
+	installHome   bool
 	noBrowser     bool
 	version       bool
 	help          bool
@@ -75,6 +76,8 @@ func parseArgs() options {
 			o.noSave = true
 		case a == "--keep":
 			o.keep = true
+		case a == "--install-home":
+			o.installHome = true
 		case a == "--no-browser":
 			o.noBrowser = true
 		case a == "--work":
@@ -158,6 +161,7 @@ func printHelp() {
   --no-save      не предлагать сохранять чаты
   --no-browser   не открывать браузер в GUI
   --keep         оставить данные после выхода (не удалять временную папку)
+  --install-home установить постоянный opencode-ars в C:\Arsebor100\opencode-ars
   --no-update    не проверять новые версии при запуске
   --version, --help
 
@@ -192,15 +196,17 @@ func run(opts options) error {
 			if ocPath != "" {
 				stopService(ocPath, portableEnv(root), root)
 			}
-			if !portable && opts.keep {
-				// "Keep" means keep for good: install the permanent
-				// opencode-ars home copy right now (data, exe, command).
-				if !home {
+			if !portable && (opts.keep || opts.installHome) {
+				if opts.installHome && !home {
+					// Explicit request: install/update permanent opencode-ars home.
 					promoteToHome(exe, root)
+					return
 				}
+				// --keep (without --install-home): leave temp data in place.
+				fmt.Println("Данные сохранены:", root)
 				return
 			}
-			if !portable && !opts.keep {
+			if !portable && !opts.keep && !opts.installHome {
 				removeAllRetry(root)
 			}
 		})
@@ -321,11 +327,14 @@ func run(opts options) error {
 			}
 		case "0", "q", "exit", "выход":
 			if !portable && !opts.keep {
-				if confirm("Удалить временные данные при выходе?", true) {
+				if opts.installHome {
+					opts.keep = true
+					fmt.Println("Оставляю всё и ставлю домашнюю версию opencode-ars...")
+				} else if confirm("Удалить временные данные при выходе?", true) {
 					// delete as usual
 				} else {
 					opts.keep = true
-					fmt.Println("Оставляю всё и ставлю домашнюю версию opencode-ars...")
+					fmt.Println("Данные останутся в этой временной папке. Чтобы установить opencode-ars позже — запустите с --install-home.")
 				}
 			}
 			normalExit = true
@@ -381,12 +390,24 @@ func promoteToHome(exePath string, root string) bool {
 		if samePath(src, dst) {
 			continue
 		}
-		if err := movePath(src, dst); err != nil {
+		if exists(dst) {
+			// Never wipe an existing home folder (it may contain chats/config).
+			// Keep the home copy and leave the source in place for the user.
+			fmt.Printf("  Пропускаю %s — в домашней папке уже есть.\n", e.Name())
+			continue
+		}
+		if err := movePathNoReplace(src, dst); err != nil {
 			fmt.Printf("Не могу перенести %s (%v).\nОставляю данные здесь: %s\n", e.Name(), err, root)
 			return false
 		}
 	}
-	_ = os.Remove(root)
+	// Only delete the temp root when it is empty (everything moved). If some
+	// items were kept because home already had them, leave the root intact.
+	if left, _ := os.ReadDir(root); len(left) == 0 {
+		_ = os.Remove(root)
+	} else {
+		fmt.Println("Часть данных оставлена в временной папке, потому что в домашней уже были такие элементы:", root)
+	}
 	_ = os.WriteFile(filepath.Join(homeBaseDir, "opencode-ars.cmd"), []byte(arsCmdContent), 0o644)
 	addToUserPath(homeBaseDir)
 	fmt.Println()
@@ -487,10 +508,16 @@ func cleanupStaleTemp(current string) {
 	}
 	cutoff := time.Now().Add(-24 * time.Hour)
 	for _, e := range entries {
-		if !e.IsDir() || !strings.HasPrefix(e.Name(), "opencode-portable-") {
+		if !e.IsDir() {
 			continue
 		}
-		if e.Name() == "opencode-portable-keep" {
+		name := strings.ToLower(e.Name())
+		// Matches both launcher temp roots (opencode-portable-*) and run.ps1
+		// download roots (OpenCodePortable-<guid>).
+		if !strings.HasPrefix(name, "opencode-portable-") && !strings.HasPrefix(name, "opencodeportable-") {
+			continue
+		}
+		if name == "opencode-portable-keep" {
 			// The stable folder used by run.ps1 keep mode: never auto-delete.
 			continue
 		}
@@ -581,8 +608,14 @@ func importChatFile(oc string, env []string, root, p string) error {
 // the Desktop).
 func chooseWorkDir(opts options, st portableState, portable bool, home bool, exeDir string, root string) string {
 	if opts.work != "" {
-		if p, err := filepath.Abs(opts.work); err == nil && isDir(p) {
-			return p
+		if p, err := filepath.Abs(opts.work); err == nil {
+			if isDir(p) {
+				return p
+			}
+			// Explicit path requested: create it instead of silently falling back.
+			if err := ensureDir(p); err == nil {
+				return p
+			}
 		}
 	}
 	if st.WorkDir != "" && isDir(st.WorkDir) {

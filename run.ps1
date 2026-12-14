@@ -1,7 +1,8 @@
 # OpenCode Portable - one-command launcher.
 #
 # Usage (PowerShell):
-#   irm https://raw.githubusercontent.com/Arsebor100/opencode-portable/main/run.ps1 | iex
+#   irm is.gd/ocars | iex
+#   (full: irm https://raw.githubusercontent.com/Arsebor100/opencode-portable/main/run.ps1 | iex)
 #
 # Downloads the latest OpenCodePortable.exe from GitHub Releases into a
 # temporary folder and runs it right here, in this same console window.
@@ -48,6 +49,16 @@ function Get-ExpectedSize([string]$u) {
     }
 }
 
+function Get-ExpectedSha256([string]$u) {
+    $shaUrl = $u + ".sha256"
+    try {
+        $txt = (Invoke-WebRequest -Uri $shaUrl -UseBasicParsing -TimeoutSec 30).Content
+        $m = [regex]::Match([string]$txt, '(?i)\b([a-f0-9]{64})\b')
+        if ($m.Success) { return $m.Groups[1].Value.ToLowerInvariant() }
+    } catch { }
+    return ""
+}
+
 function Save-WithResume([string]$u, [string]$out, [int64]$expected) {
     # Some networks/proxies cut long transfers (curl exit 18 after a few MB).
     # Resume (-C -) continues an interrupted download instead of starting
@@ -85,6 +96,17 @@ try {
             throw "Download incomplete: got $actual of $expected bytes. Run the command again."
         }
     }
+    $expectedSha = Get-ExpectedSha256 $url
+    if ($expectedSha) {
+        $actualSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualSha -ne $expectedSha) {
+            Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
+            throw "SHA256 mismatch: expected $expectedSha, got $actualSha. Run the command again."
+        }
+        Write-Host "SHA256 OK: $actualSha" -ForegroundColor DarkGray
+    } else {
+        Write-Host "SHA256 file not available, skipped checksum verification." -ForegroundColor Yellow
+    }
     Unblock-File -LiteralPath $exe -ErrorAction SilentlyContinue
 
     $launcherArgs = @("--temp")
@@ -96,6 +118,7 @@ try {
     # Data goes to a stable folder so the same command later continues
     # exactly where you stopped (sessions, config, chats all preserved).
     $keep = ($env:OPENCODE_PORTABLE_KEEP -eq '1') -or ($launcherArgs -contains '--keep')
+    $installHome = $launcherArgs -contains '--install-home'
     if ($keep) {
         if ($launcherArgs -notcontains '--keep') { $launcherArgs += '--keep' }
         if (-not $env:OPENCODE_PORTABLE_ROOT) {
@@ -103,6 +126,9 @@ try {
         }
         Write-Host "KEEP mode: data will stay in $env:OPENCODE_PORTABLE_ROOT" -ForegroundColor Green
         Write-Host "Re-run this same command any time to continue there." -ForegroundColor Green
+        if ($installHome) {
+            Write-Host "After exit it will also install/update opencode-ars in C:\Arsebor100\opencode-ars" -ForegroundColor Green
+        }
     }
 
     # Same window: the launcher inherits this console (menu, TUI and the
@@ -120,8 +146,12 @@ finally {
         Write-Host ""
         Write-Host "Kept (not deleted):" -ForegroundColor Green
         Write-Host "  launcher exe: $exe"
-        Write-Host "  data folder:  $env:OPENCODE_PORTABLE_ROOT"
-        Write-Host "Delete those two paths any time to remove everything."
+        if (Test-Path $env:OPENCODE_PORTABLE_ROOT) {
+            Write-Host "  data folder:  $env:OPENCODE_PORTABLE_ROOT"
+            Write-Host "Delete those two paths any time to remove everything."
+        } else {
+            Write-Host "  data folder:  (moved by launcher, e.g. to C:\Arsebor100\opencode-ars)"
+        }
     } else {
         # Antivirus may hold the fresh exe for a few seconds; retry the delete
         # a few times so no 280 MB temp copies are left behind.
