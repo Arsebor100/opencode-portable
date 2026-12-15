@@ -163,7 +163,7 @@ try {
             VarFileInfo    = [ordered]@{ Translation = [ordered]@{ LangID = "0409"; CharsetID = "04B0" } }
         }
         $viJson = Join-Path $work "versioninfo.json"
-        $vi | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $viJson -Encoding UTF8
+        [System.IO.File]::WriteAllText($viJson, ($vi | ConvertTo-Json -Depth 5), [System.Text.UTF8Encoding]::new($false))
         & $brandingBin -64 -icon (Join-Path $launcherDir "icon.ico") -manifest (Join-Path $launcherDir "app.manifest") -o $sysoPath $viJson
         if ($LASTEXITCODE -ne 0) { throw "goversioninfo failed with exit code $LASTEXITCODE" }
     } else {
