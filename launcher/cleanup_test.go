@@ -36,6 +36,17 @@ func TestCleanupStaleTempKeepsMarkedAndStable(t *testing.T) {
 	stale := mkOld("OpenCodePortable-def456", false)
 	stable := mkOld("opencode-portable-keep", false)
 	stableExe := mkOld("OpenCodePortable-keep", false)
+	// A session running >24h: root dir mtime is old, but a file inside is fresh.
+	active := filepath.Join(tmp, "opencode-portable-active1")
+	if err := os.MkdirAll(active, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(active, "session.db-wal"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(active, old, old); err != nil {
+		t.Fatal(err)
+	}
 	current := filepath.Join(tmp, "elsewhere")
 
 	cleanupStaleTemp(current)
@@ -51,6 +62,9 @@ func TestCleanupStaleTempKeepsMarkedAndStable(t *testing.T) {
 	}
 	if !exists(stableExe) {
 		t.Errorf("stable keep exe folder was deleted: %s", stableExe)
+	}
+	if !exists(active) {
+		t.Errorf("still-active temp folder was deleted: %s", active)
 	}
 }
 

@@ -325,7 +325,10 @@ func downloadResumable(url string, dst string, expectedSize int64) error {
 			return err
 		}
 		pw := &progressWriter{total: expectedSize, done: startAt, text: "Скачивание"}
-		_, copyErr := io.Copy(pw, resp.Body)
+		// Write to the file AND the progress counter. Copying only to pw
+		// would discard the payload (found by external audit; the size
+		// check below then refused every update download).
+		_, copyErr := io.Copy(io.MultiWriter(f, pw), resp.Body)
 		resp.Body.Close()
 		_ = f.Close()
 		finishProgress("Скачивание")

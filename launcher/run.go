@@ -112,13 +112,9 @@ func runTUI(oc string, env []string, workdir string, continueChat bool) error {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	err := cmd.Run()
-	if err != nil {
-		if _, ok := err.(*exec.ExitError); ok {
-			return nil
-		}
-	}
-	return err
+	// Propagate the child's exit status: swallowing ExitError here made
+	// runSession report success even when the TUI crashed.
+	return cmd.Run()
 }
 
 var (

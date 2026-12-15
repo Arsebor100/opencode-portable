@@ -191,11 +191,17 @@ func run(opts options) error {
 	ensureHomeCmd(exeDir)
 
 	ocPath := ""
+	var ocMu sync.Mutex
 	var cleanupOnce sync.Once
 	cleanup := func() {
 		cleanupOnce.Do(func() {
-			if ocPath != "" {
-				stopService(ocPath, portableEnv(root), root)
+			// ocPath is written by the main goroutine and read here, possibly
+			// from the signal goroutine - guard it (flagged in external audit).
+			ocMu.Lock()
+			oc := ocPath
+			ocMu.Unlock()
+			if oc != "" {
+				stopService(oc, portableEnv(root), root)
 			}
 			if !portable && (opts.keep || opts.installHome) {
 				if opts.installHome && !home {
@@ -250,7 +256,9 @@ func run(opts options) error {
 	if err != nil {
 		return err
 	}
+	ocMu.Lock()
 	ocPath = oc
+	ocMu.Unlock()
 
 	cleanupStaleTemp(root)
 
@@ -462,10 +470,17 @@ func promoteToHome(exePath string, root string) bool {
 // any newly opened console. Best effort: failure only means the user adds
 // the folder to PATH by hand.
 func addToUserPath(dir string) {
+	// Pass dir via the environment, never interpolate it into the script
+	// text: a quote/special char in the path must not break out of the
+	// PowerShell string literal (flagged in external audit).
 	script := "$p=[Environment]::GetEnvironmentVariable('Path','User');" +
-		"if(($p -split ';') -notcontains '" + dir + "'){" +
-		"[Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';')+';" + dir + "'), 'User')}"
-	_ = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).Run()
+		"if(-not $p){$p=''};" +
+		"$d=$env:OPENCODE_PORTABLE_HOME_DIR;" +
+		"if(($p -split ';') -notcontains $d){" +
+		"[Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';')+';'+$d), 'User')}"
+	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.Env = append(os.Environ(), "OPENCODE_PORTABLE_HOME_DIR="+dir)
+	_ = cmd.Run()
 }
 
 // detectMode decides where data lives. Priority: explicit flags, removable
@@ -541,6 +556,25 @@ func ensureDirs(root string) error {
 	return ensureDir(root)
 }
 
+var errWalkStop = errors.New("stop walk")
+
+// recentActivity reports whether anything inside path was modified after
+// cutoff. Walking stops at the first recent entry.
+func recentActivity(path string, cutoff time.Time) bool {
+	recent := false
+	_ = filepath.WalkDir(path, func(_ string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if info, ierr := d.Info(); ierr == nil && info.ModTime().After(cutoff) {
+			recent = true
+			return errWalkStop
+		}
+		return nil
+	})
+	return recent
+}
+
 func cleanupStaleTemp(current string) {
 	tmp := os.TempDir()
 	entries, err := os.ReadDir(tmp)
@@ -572,7 +606,10 @@ func cleanupStaleTemp(current string) {
 			// never auto-delete it (delete manually when done).
 			continue
 		}
-		if st, err := os.Stat(p); err == nil && st.ModTime().Before(cutoff) {
+		// Age alone is not proof of abandonment: a session running >24h
+		// keeps writing inside its root, so skip any tree with recent
+		// activity (newest entry inside) even if the root dir itself is old.
+		if st, err := os.Stat(p); err == nil && st.ModTime().Before(cutoff) && !recentActivity(p, cutoff) {
 			removeAllRetry(p)
 		}
 	}
@@ -615,6 +652,12 @@ func importChatPrompt(oc string, env []string, root string) error {
 	p := askPath("Путь к JSON чата (session export, перетащите файл): ")
 	if p == "" {
 		return errors.New("путь не указан")
+	}
+	// Refuse absurdly large files before reading them fully into memory.
+	if st, err := os.Stat(p); err != nil {
+		return err
+	} else if st.Size() > 50*1024*1024 {
+		return fmt.Errorf("%s слишком большой для импорта (>50 МБ)", p)
 	}
 	data, err := os.ReadFile(p)
 	if err != nil {
@@ -747,11 +790,8 @@ func runPrompt(oc string, env []string, workdir, root string, portable bool, st 
 	stopService(oc, env, workdir)
 	st.LastMode = "run"
 	saveState(root, st)
-	if runErr != nil {
-		if _, ok := runErr.(*exec.ExitError); ok {
-			return nil
-		}
-	}
+	// Propagate the child's failure (including ExitError) instead of
+	// reporting success - callers/scripts must see a failed run.
 	return runErr
 }
 
@@ -760,6 +800,7 @@ func runSession(oc string, env []string, workdir, root string, portable bool, st
 		return err
 	}
 
+	var sessionErr error
 	if mode == "gui" {
 		created, err := runGUI(oc, env, workdir, opts.noBrowser)
 		if err != nil {
@@ -777,6 +818,7 @@ func runSession(oc string, env []string, workdir, root string, portable bool, st
 		fmt.Println()
 		if err := runTUI(oc, env, workdir, opts.continueChat); err != nil {
 			fmt.Println("OpenCode завершился с ошибкой:", err)
+			sessionErr = err
 		}
 	}
 
@@ -791,5 +833,7 @@ func runSession(oc string, env []string, workdir, root string, portable bool, st
 
 	st.LastMode = mode
 	saveState(root, st)
-	return nil
+	// Propagate a TUI failure after the save-chats offer and cleanup above,
+	// so menu/direct launches no longer report a crashed session as success.
+	return sessionErr
 }
