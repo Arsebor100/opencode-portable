@@ -83,12 +83,14 @@ try {
         $zip = $ZipPath
         if (-not $zip) {
             $asset = if ($Baseline) { "opencode-windows-x64-baseline.zip" } else { "opencode-windows-x64.zip" }
+            # Pin a concrete upstream tag: releases/latest is not a stable
+            # target for v2.x, and a verified build needs an exact version
+            # to check against the official SHA256SUMS manifest.
             if (-not $Version -or $Version -eq "latest") {
-                $url = "https://github.com/sst/opencode/releases/latest/download/$asset"
+                $Version = "v2.5.0"
+                Write-Step "Pinning upstream OpenCode $Version (pass -Version to change)"
             }
-            else {
-                $url = "https://github.com/sst/opencode/releases/download/$Version/$asset"
-            }
+            $url = "https://github.com/sst/opencode/releases/download/$Version/$asset"
             $zip = Join-Path $work $asset
             Write-Step "Downloading $url"
             if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
@@ -98,6 +100,24 @@ try {
             else {
                 Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
             }
+
+            # Verify the downloaded archive against the official SHA256SUMS
+            # from the same release BEFORE unpacking/embedding anything.
+            $sumsUrl = "https://github.com/sst/opencode/releases/download/$Version/SHA256SUMS"
+            Write-Step "Verifying $asset against official SHA256SUMS"
+            $sumsTxt = (Invoke-WebRequest -Uri $sumsUrl -UseBasicParsing -TimeoutSec 60).Content
+            if ($sumsTxt -is [byte[]]) { $sumsTxt = [Text.Encoding]::UTF8.GetString($sumsTxt) }
+            $expectedHash = ""
+            foreach ($line in ([string]$sumsTxt -split "`n")) {
+                $parts = ($line.Trim() -split '\s+')
+                if ($parts.Count -ge 2 -and $parts[1].TrimStart('*') -eq $asset) { $expectedHash = $parts[0].ToLowerInvariant(); break }
+            }
+            if (-not $expectedHash) { throw "SHA256SUMS ($Version) has no entry for $asset" }
+            $actualHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualHash -ne $expectedHash) {
+                throw "SHA256 mismatch for $asset`: expected $expectedHash, got $actualHash"
+            }
+            Write-Host "SHA256 OK: $actualHash"
         }
 
         Write-Step "Extracting $zip"
@@ -125,6 +145,22 @@ try {
     $ldflags = "-s -w -X main.buildVersion=$resolvedBuildVersion"
     if ($commit) { $ldflags += " -X main.buildCommit=$commit" }
 
+    # --- Windows branding: icon + manifest + VERSIONINFO into a .syso ---
+    $sysoPath = Join-Path $launcherDir "versioninfo.syso"
+    $brandingBin = ""
+    $brandingItem = Get-Command goversioninfo -ErrorAction SilentlyContinue
+    if ($brandingItem) { $brandingBin = $brandingItem.Source }
+    elseif (Test-Path (Join-Path $env:USERPROFILE "go\bin\goversioninfo.exe")) { $brandingBin = Join-Path $env:USERPROFILE "go\bin\goversioninfo.exe" }
+    if ($brandingBin) {
+        $numVer = "0.0.0.0"
+        if ($resolvedBuildVersion -match '^v?(\d+)\.(\d+)\.(\d+)') { $numVer = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0" }
+        Write-Step "Embedding icon + version info ($numVer)"
+        & $brandingBin -64 -icon (Join-Path $launcherDir "icon.ico") -manifest (Join-Path $launcherDir "app.manifest") -company "Arsebor100" -description "OpenCode Portable" -file-version $numVer -product-version $resolvedBuildVersion -product-name "OpenCode Portable" -internal-name "OpenCodePortable" -original-name "OpenCodePortable.exe" -copyright "Copyright (c) Arsebor100" -propagate-ver-strings -o $sysoPath
+        if ($LASTEXITCODE -ne 0) { throw "goversioninfo failed with exit code $LASTEXITCODE" }
+    } else {
+        Write-Warning "goversioninfo not found; building WITHOUT icon/version info (install: go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.7.0)"
+    }
+
     Write-Step "Building launcher (version $resolvedBuildVersion, upstream OpenCode $Version)" 
     Push-Location $launcherDir
     try {
@@ -151,5 +187,6 @@ finally {
         # contains a copy; the placeholder keeps //go:embed valid for clones.
         [System.IO.File]::WriteAllBytes($payloadPath, $placeholder)
     }
+    Remove-Item -LiteralPath (Join-Path $launcherDir "versioninfo.syso") -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }

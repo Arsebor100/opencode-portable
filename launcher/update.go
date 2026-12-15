@@ -96,7 +96,13 @@ func applyPendingUpdate() bool {
 	_ = os.Remove(exe + ".old") // stale cleanup, best effort
 	newPath := exe + ".new"
 	st, err := os.Stat(newPath)
-	if err != nil || st.IsDir() || st.Size() < 1024*1024 {
+	if err != nil || st.IsDir() {
+		return false
+	}
+	if st.Size() < 1024*1024 {
+		fmt.Println("⚠️ Найдено слишком маленькое обновление — удаляю его, запускаю текущую версию.")
+		_ = os.Remove(newPath)
+		_ = os.Remove(newPath + ".sha256")
 		return false
 	}
 	// Fail closed: a staged update must carry its SHA256 sidecar and match
@@ -107,6 +113,7 @@ func applyPendingUpdate() bool {
 	if err != nil || len(fields) == 0 {
 		fmt.Println("⚠️ У обновления нет контрольной суммы — удаляю его, запускаю текущую версию.")
 		_ = os.Remove(newPath)
+		_ = os.Remove(newPath + ".sha256")
 		return false
 	}
 	got, err := sha256Of(newPath)
@@ -119,6 +126,7 @@ func applyPendingUpdate() bool {
 	oldPath := exe + ".old"
 	_ = os.Remove(oldPath)
 	if err := os.Rename(exe, oldPath); err != nil {
+		fmt.Printf("⚠️ Не удалось подготовить обновление (rename exe: %v). Запускаю текущую версию.\n", err)
 		return false
 	}
 	if err := os.Rename(newPath, exe); err != nil {
@@ -191,12 +199,14 @@ func checkForUpdate() {
 	if err := downloadResumable(url, dst, expectedSize); err != nil {
 		fmt.Println("Скачивание не удалось:", err)
 		_ = os.Remove(dst)
+		_ = os.Remove(dst + ".part")
 		return
 	}
 	got, err := sha256Of(dst)
 	if err != nil || !strings.EqualFold(got, shaHex) {
 		fmt.Println("Контрольная сумма не совпала, обновление отменено.")
 		_ = os.Remove(dst)
+		_ = os.Remove(dst + ".part")
 		return
 	}
 	// Sidecar lets the next launch re-verify before swapping.
@@ -286,9 +296,12 @@ func (w *progressWriter) Write(p []byte) (int, error) {
 // retries (the same flaky-network problem run.ps1 solves with curl -C -).
 func downloadResumable(url string, dst string, expectedSize int64) error {
 	part := dst + ".part"
-	client := &http.Client{Timeout: 0}
+	client := &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 30 * time.Second}}
 	var lastErr error
 	for attempt := 0; attempt < 4; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(1<<uint(attempt-1)) * time.Second)
+		}
 		var offset int64
 		if st, err := os.Stat(part); err == nil {
 			offset = st.Size()
@@ -310,6 +323,13 @@ func downloadResumable(url string, dst string, expectedSize int64) error {
 			lastErr = fmt.Errorf("http %d", resp.StatusCode)
 			resp.Body.Close()
 			continue
+		}
+		if resp.StatusCode == 206 {
+			if cr := resp.Header.Get("Content-Range"); cr != "" && !strings.HasPrefix(cr, fmt.Sprintf("bytes %d-", offset)) {
+				lastErr = fmt.Errorf("bad Content-Range %q for offset %d", cr, offset)
+				resp.Body.Close()
+				continue
+			}
 		}
 		flags := os.O_CREATE | os.O_WRONLY
 		startAt := offset

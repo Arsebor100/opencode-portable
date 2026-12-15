@@ -192,9 +192,11 @@ func run(opts options) error {
 
 	ocPath := ""
 	var ocMu sync.Mutex
+	stopActive := make(chan struct{})
 	var cleanupOnce sync.Once
 	cleanup := func() {
 		cleanupOnce.Do(func() {
+			close(stopActive)
 			// ocPath is written by the main goroutine and read here, possibly
 			// from the signal goroutine - guard it (flagged in external audit).
 			ocMu.Lock()
@@ -251,6 +253,24 @@ func run(opts options) error {
 	if err := ensureConfig(configDir); err != nil {
 		return err
 	}
+	// Heartbeat lock: cleanupStaleTemp must never delete a root whose
+	// instance is merely idle (>24h without writes). The lock file mtime
+	// is refreshed every minute while this process lives; a crashed
+	// process leaves it stale and the root becomes deletable again.
+	activePath := filepath.Join(root, "launcher.active")
+	_ = os.WriteFile(activePath, []byte(fmt.Sprintf("pid=%d\n", os.Getpid())), 0o644)
+	go func() {
+		t := time.NewTicker(60 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stopActive:
+				return
+			case <-t.C:
+				_ = os.Chtimes(activePath, time.Now(), time.Now())
+			}
+		}
+	}()
 
 	oc, err := resolveOpenCode(exeDir, root)
 	if err != nil {
@@ -605,6 +625,13 @@ func cleanupStaleTemp(current string) {
 			// run.ps1 keep mode: the user was told this exe folder is kept;
 			// never auto-delete it (delete manually when done).
 			continue
+		}
+		if lockPath := filepath.Join(p, "launcher.active"); exists(lockPath) {
+			// Heartbeat of a running instance (even a long-idle session):
+			// a fresh lock mtime means do not delete this root.
+			if st, err := os.Stat(lockPath); err == nil && st.ModTime().After(cutoff) {
+				continue
+			}
 		}
 		// Age alone is not proof of abandonment: a session running >24h
 		// keeps writing inside its root, so skip any tree with recent

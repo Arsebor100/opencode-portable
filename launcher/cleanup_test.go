@@ -47,6 +47,17 @@ func TestCleanupStaleTempKeepsMarkedAndStable(t *testing.T) {
 	if err := os.Chtimes(active, old, old); err != nil {
 		t.Fatal(err)
 	}
+	// Idle but still-running instance: only the fresh heartbeat lock is new.
+	locked := filepath.Join(tmp, "opencode-portable-locked1")
+	if err := os.MkdirAll(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "launcher.active"), []byte("pid=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(locked, old, old); err != nil {
+		t.Fatal(err)
+	}
 	current := filepath.Join(tmp, "elsewhere")
 
 	cleanupStaleTemp(current)
@@ -65,6 +76,9 @@ func TestCleanupStaleTempKeepsMarkedAndStable(t *testing.T) {
 	}
 	if !exists(active) {
 		t.Errorf("still-active temp folder was deleted: %s", active)
+	}
+	if !exists(locked) {
+		t.Errorf("heartbeat-locked temp folder was deleted: %s", locked)
 	}
 }
 

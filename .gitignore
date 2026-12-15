@@ -1,6 +1,7 @@
 # Сборка
 dist/
 launcher/payload/opencode.exe.tmp
+launcher/versioninfo.syso
 
 # Локальные данные портативного режима
 OpenCodePortableData/
