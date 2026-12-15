@@ -38,7 +38,32 @@ if ($ver) {
     $url = "https://github.com/$Repo/releases/latest/download/OpenCodePortable.exe"
 }
 
-$dir = Join-Path $env:TEMP ("OpenCodePortable-" + [guid]::NewGuid().ToString("N"))
+# Keep mode is decided up front (env/args are already known) so the exe can
+# live in one stable folder across keep runs instead of a fresh GUID folder
+# full of 283 MB copies. If the stable exe is busy (another run in progress),
+# fall back to a GUID folder for this run (hybrid; the .keep marker below
+# protects those too).
+$earlyArgs = @()
+if ($env:OPENCODE_PORTABLE_ARGS) { $earlyArgs = $env:OPENCODE_PORTABLE_ARGS -split '\s+' }
+$keepEarly = ($env:OPENCODE_PORTABLE_KEEP -eq '1') -or ($earlyArgs -contains '--keep')
+$stableDir = Join-Path $env:TEMP "OpenCodePortable-keep"
+$useStable = $keepEarly
+if ($useStable) {
+    $stableExe = Join-Path $stableDir "OpenCodePortable.exe"
+    if (Test-Path -LiteralPath $stableExe) {
+        try {
+            $probe = [IO.File]::Open($stableExe, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            $probe.Close()
+        } catch {
+            $useStable = $false
+        }
+    }
+}
+if ($useStable) {
+    $dir = $stableDir
+} else {
+    $dir = Join-Path $env:TEMP ("OpenCodePortable-" + [guid]::NewGuid().ToString("N"))
+}
 $exe = Join-Path $dir "OpenCodePortable.exe"
 $code = 0
 
@@ -53,13 +78,19 @@ function Get-ExpectedSize([string]$u) {
 
 function Get-ExpectedSha256([string]$u) {
     $shaUrl = $u + ".sha256"
-    try {
-        $txt = (Invoke-WebRequest -Uri $shaUrl -UseBasicParsing -TimeoutSec 30).Content
-        # PowerShell 5.1 returns Byte[] for octet-stream content; decode it.
-        if ($txt -is [byte[]]) { $txt = [Text.Encoding]::UTF8.GetString($txt) }
-        $m = [regex]::Match([string]$txt, '(?i)\b([a-f0-9]{64})\b')
-        if ($m.Success) { return $m.Groups[1].Value.ToLowerInvariant() }
-    } catch { }
+    # Up to 3 attempts (2 retries, 2s apart): a transient network glitch on
+    # this tiny file must not turn the fail-closed policy into a false refuse.
+    # Policy itself stays fail-closed: no hash after all attempts -> "".
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            $txt = (Invoke-WebRequest -Uri $shaUrl -UseBasicParsing -TimeoutSec 30).Content
+            # PowerShell 5.1 returns Byte[] for octet-stream content; decode it.
+            if ($txt -is [byte[]]) { $txt = [Text.Encoding]::UTF8.GetString($txt) }
+            $m = [regex]::Match([string]$txt, '(?i)\b([a-f0-9]{64})\b')
+            if ($m.Success) { return $m.Groups[1].Value.ToLowerInvariant() }
+        } catch { }
+        if ($attempt -lt 3) { Start-Sleep -Seconds 2 }
+    }
     return ""
 }
 
@@ -83,6 +114,12 @@ function Save-WithResume([string]$u, [string]$out, [int64]$expected) {
 
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 try {
+    # A stable exe from a previous keep run must not be resumed onto a new
+    # version (curl -C - would append the new tail to the old file and the
+    # SHA check would then refuse every run until manually cleaned).
+    if ($useStable -and (Test-Path -LiteralPath $exe)) {
+        Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
+    }
     Write-Host "Downloading $url" -ForegroundColor Cyan
     $expected = Get-ExpectedSize $url
     $ok = $false
@@ -132,8 +169,11 @@ try {
         Write-Host "KEEP mode: data will stay in $env:OPENCODE_PORTABLE_ROOT" -ForegroundColor Green
         Write-Host "Re-run this same command any time to continue there." -ForegroundColor Green
         # Marker so the launcher's stale-temp cleanup never deletes this
-        # GUID exe folder (the user is told below that it is kept).
+        # exe folder (the user is told below that it is kept).
         Set-Content -LiteralPath (Join-Path $dir "opencode-portable.keep") -Value "keep: launcher exe intentionally kept by user; do not auto-delete" -ErrorAction SilentlyContinue
+        if ($useStable) {
+            Write-Host "Launcher exe reuses the stable folder: $stableDir" -ForegroundColor Green
+        }
         if ($installHome) {
             Write-Host "After exit it will also install/update opencode-ars in C:\Arsebor100\opencode-ars" -ForegroundColor Green
         }

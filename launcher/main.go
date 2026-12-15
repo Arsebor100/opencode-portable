@@ -188,6 +188,7 @@ func run(opts options) error {
 		home = false
 	}
 	env := portableEnv(root)
+	ensureHomeCmd(exeDir)
 
 	ocPath := ""
 	var cleanupOnce sync.Once
@@ -356,6 +357,28 @@ const homeBaseDir = `C:\Arsebor100\opencode-ars`
 // and performs the swap. A blind batch move would bypass that check.
 const arsCmdContent = "@echo off\r\n" +
 	"\"%~dp0OpenCodePortable.exe\" %*\r\n"
+
+// ensureHomeCmd self-heals opencode-ars.cmd in the permanent home install.
+// Home installs created before the safe .cmd existed still ship the old
+// blind-swap .cmd, which moves .exe.new into place BEFORE the exe starts —
+// so the new fail-closed check in applyPendingUpdate never sees it, and a
+// promote (which rewrites the .cmd) may never happen for a user who just
+// runs opencode-ars daily. Narrow scope by design: only when this exe
+// itself lives in the home folder do we bring its sibling .cmd up to date.
+func ensureHomeCmd(exeDir string) {
+	if !samePath(exeDir, homeBaseDir) {
+		return
+	}
+	writeHomeCmdIfStale(homeBaseDir)
+}
+
+func writeHomeCmdIfStale(dir string) {
+	p := filepath.Join(dir, "opencode-ars.cmd")
+	if data, err := os.ReadFile(p); err == nil && string(data) == arsCmdContent {
+		return
+	}
+	_ = os.WriteFile(p, []byte(arsCmdContent), 0o644)
+}
 
 // promoteToHome turns a kept temp run into the permanent home install:
 // copies this launcher exe, moves the session data over, writes the
@@ -533,8 +556,9 @@ func cleanupStaleTemp(current string) {
 		if !strings.HasPrefix(name, "opencode-portable-") && !strings.HasPrefix(name, "opencodeportable-") {
 			continue
 		}
-		if name == "opencode-portable-keep" {
-			// The stable folder used by run.ps1 keep mode: never auto-delete.
+		if name == "opencode-portable-keep" || name == "opencodeportable-keep" {
+			// Stable folders used by run.ps1 keep mode (data + exe): the
+			// user was told these stay; never auto-delete.
 			continue
 		}
 		p := filepath.Join(tmp, e.Name())

@@ -35,6 +35,7 @@ func TestCleanupStaleTempKeepsMarkedAndStable(t *testing.T) {
 	marked := mkOld("OpenCodePortable-abc123", true)
 	stale := mkOld("OpenCodePortable-def456", false)
 	stable := mkOld("opencode-portable-keep", false)
+	stableExe := mkOld("OpenCodePortable-keep", false)
 	current := filepath.Join(tmp, "elsewhere")
 
 	cleanupStaleTemp(current)
@@ -47,5 +48,37 @@ func TestCleanupStaleTempKeepsMarkedAndStable(t *testing.T) {
 	}
 	if !exists(stable) {
 		t.Errorf("stable keep data folder was deleted: %s", stable)
+	}
+	if !exists(stableExe) {
+		t.Errorf("stable keep exe folder was deleted: %s", stableExe)
+	}
+}
+
+// writeHomeCmdIfStale must replace an old blind-swap opencode-ars.cmd (one
+// that moves .exe.new without verification) with the current safe content,
+// and leave an already-current file untouched.
+func TestWriteHomeCmdIfStale(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "opencode-ars.cmd")
+	stale := "@echo off\r\nif exist \"%~dp0OpenCodePortable.exe.new\" move /y \"%~dp0OpenCodePortable.exe.new\" \"%~dp0OpenCodePortable.exe\" >nul 2>&1\r\n\"%~dp0OpenCodePortable.exe\" %*\r\n"
+	if err := os.WriteFile(p, []byte(stale), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeHomeCmdIfStale(dir)
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != arsCmdContent {
+		t.Errorf("stale cmd was not healed:\n%q", string(data))
+	}
+	// Idempotent: a second run keeps the same content.
+	writeHomeCmdIfStale(dir)
+	data2, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data2) != arsCmdContent {
+		t.Errorf("cmd changed on second heal:\n%q", string(data2))
 	}
 }
