@@ -132,43 +132,55 @@ function Save-WithResume([string]$u, [string]$out, [int64]$expected) {
 
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 try {
-    # A stable exe from a previous keep run must not be resumed onto a new
-    # version (curl -C - would append the new tail to the old file and the
-    # SHA check would then refuse every run until manually cleaned).
-    if ($useStable -and (Test-Path -LiteralPath $exe)) {
-        Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
-    }
-    Write-Host "Downloading $url" -ForegroundColor Cyan
+    # Fetch size + checksum BEFORE downloading: fail fast without leaving a
+    # half-download behind, and allow reusing a stable keep exe whose hash
+    # already matches the release (no 283 MB re-download on repeat runs).
     $expected = Get-ExpectedSize $url
-    $ok = $false
-    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-        $ok = Save-WithResume $url $exe $expected
-    }
-    if (-not $ok) {
-        Write-Host "Trying the built-in downloader instead..." -ForegroundColor Yellow
-        Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
-        Invoke-WebRequest -Uri $url -OutFile $exe -UseBasicParsing -TimeoutSec 1800
-    }
-    if ($expected -gt 0) {
-        $actual = (Get-Item $exe).Length
-        if ($actual -ne $expected) {
-            throw "Download incomplete: got $actual of $expected bytes. Run the command again."
-        }
-    }
     $shaTag = $ver
     if (-not $shaTag) { $shaTag = Get-LatestTag $Repo }
     $expectedSha = Get-ExpectedSha256 $url $shaTag
-    if ($expectedSha) {
-        $actualSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($actualSha -ne $expectedSha) {
-            Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
-            throw "SHA256 mismatch: expected $expectedSha, got $actualSha. Run the command again."
-        }
-        Write-Host "SHA256 OK: $actualSha" -ForegroundColor DarkGray
-    } else {
-        Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
+    if (-not $expectedSha) {
         throw "Could not fetch the SHA256 checksum file. Refusing to run an unverified exe; run the command again."
     }
+    $reuse = $false
+    if ($useStable -and (Test-Path -LiteralPath $exe)) {
+        $existingSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($existingSha -eq $expectedSha) {
+            $reuse = $true
+            Write-Host "Stable exe already matches SHA256 $expectedSha - reusing, no download." -ForegroundColor Green
+        }
+    }
+    if (-not $reuse) {
+        # A stale stable exe must not be resumed onto a new version (curl
+        # -C - would append the new tail to the old file and SHA would then
+        # refuse every run). Delete it first and FAIL LOUDLY if that fails
+        # (e.g. antivirus/lock race) instead of silently continuing.
+        if ($useStable -and (Test-Path -LiteralPath $exe)) {
+            Remove-Item -LiteralPath $exe -Force
+        }
+        Write-Host "Downloading $url" -ForegroundColor Cyan
+        $ok = $false
+        if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+            $ok = Save-WithResume $url $exe $expected
+        }
+        if (-not $ok) {
+            Write-Host "Trying the built-in downloader instead..." -ForegroundColor Yellow
+            Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
+            Invoke-WebRequest -Uri $url -OutFile $exe -UseBasicParsing -TimeoutSec 1800
+        }
+        if ($expected -gt 0) {
+            $actual = (Get-Item $exe).Length
+            if ($actual -ne $expected) {
+                throw "Download incomplete: got $actual of $expected bytes. Run the command again."
+            }
+        }
+    }
+    $actualSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualSha -ne $expectedSha) {
+        Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
+        throw "SHA256 mismatch: expected $expectedSha, got $actualSha. Run the command again."
+    }
+    Write-Host "SHA256 OK: $actualSha" -ForegroundColor DarkGray
     Unblock-File -LiteralPath $exe -ErrorAction SilentlyContinue
 
     $launcherArgs = @("--temp")

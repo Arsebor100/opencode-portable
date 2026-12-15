@@ -377,7 +377,9 @@ func writeHomeCmdIfStale(dir string) {
 	if data, err := os.ReadFile(p); err == nil && string(data) == arsCmdContent {
 		return
 	}
-	_ = os.WriteFile(p, []byte(arsCmdContent), 0o644)
+	if err := os.WriteFile(p, []byte(arsCmdContent), 0o644); err != nil {
+		fmt.Printf("Не удалось обновить opencode-ars.cmd: %v\n", err)
+	}
 }
 
 // promoteToHome turns a kept temp run into the permanent home install:
