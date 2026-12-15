@@ -76,8 +76,26 @@ function Get-ExpectedSize([string]$u) {
     }
 }
 
-function Get-ExpectedSha256([string]$u) {
-    $shaUrl = $u + ".sha256"
+function Get-LatestTag([string]$repo) {
+    # Resolve the latest tag via the API so the .sha256 can be fetched from
+    # the immutable versioned URL. The latest/download redirector for the
+    # .sha256 asset served a stale previous-release hash for minutes after
+    # v0.3.3 was published (caught live by e2e: exe fresh, sha stale).
+    try {
+        $txt = (Invoke-WebRequest -Uri "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing -TimeoutSec 30 -Headers @{ "User-Agent" = "OpenCodePortable" }).Content
+        if ($txt -is [byte[]]) { $txt = [Text.Encoding]::UTF8.GetString($txt) }
+        $rel = [string]$txt | ConvertFrom-Json
+        if ($rel.tag_name) { return [string]$rel.tag_name }
+    } catch { }
+    return ""
+}
+
+function Get-ExpectedSha256([string]$u, [string]$tag) {
+    if ($tag) {
+        $shaUrl = ($u -replace '/releases/latest/download/', "/releases/download/$tag/") + ".sha256"
+    } else {
+        $shaUrl = $u + ".sha256"
+    }
     # Up to 3 attempts (2 retries, 2s apart): a transient network glitch on
     # this tiny file must not turn the fail-closed policy into a false refuse.
     # Policy itself stays fail-closed: no hash after all attempts -> "".
@@ -137,7 +155,9 @@ try {
             throw "Download incomplete: got $actual of $expected bytes. Run the command again."
         }
     }
-    $expectedSha = Get-ExpectedSha256 $url
+    $shaTag = $ver
+    if (-not $shaTag) { $shaTag = Get-LatestTag $Repo }
+    $expectedSha = Get-ExpectedSha256 $url $shaTag
     if ($expectedSha) {
         $actualSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($actualSha -ne $expectedSha) {
