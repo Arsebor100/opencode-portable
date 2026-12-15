@@ -42,8 +42,16 @@ function Write-Step([string]$text) {
 
 function Get-LocalVersion {
     try {
+        $exact = & git describe --tags --exact-match 2>$null
+        if ($LASTEXITCODE -eq 0 -and $exact) { return $exact.Trim() }
         $v = & git describe --tags --always 2>$null
-        if ($LASTEXITCODE -eq 0 -and $v) { return $v.Trim() }
+        if ($LASTEXITCODE -eq 0 -and $v) {
+            $v = $v.Trim()
+            # Bare short SHA (shallow CI checkout): not a version. Returning
+            # it would poison self-update comparisons; "dev" skips the check.
+            if ($v -match '^[0-9a-f]{7,40}$') { return "dev" }
+            return $v
+        }
     } catch { }
     return "dev"
 }

@@ -66,6 +66,25 @@ func isDevBuild() bool {
 	return buildVersion == "" || buildVersion == "dev"
 }
 
+// restoreOldExe puts the previous exe back after a failed swap/restart.
+// Rename first, copy as fallback; errors are reported via the bool result
+// instead of being silently ignored (a missing exe would brick the install).
+func restoreOldExe(exe, oldPath string) bool {
+	if exists(exe) {
+		_ = os.Remove(exe)
+	}
+	if !exists(exe) {
+		if err := os.Rename(oldPath, exe); err == nil {
+			return true
+		}
+	}
+	if err := copyFile(oldPath, exe); err == nil {
+		_ = os.Remove(oldPath)
+		return true
+	}
+	return false
+}
+
 // applyPendingUpdate swaps a previously downloaded "<exe>.new" into place
 // and re-executes the new binary with the same arguments. Returns true when
 // this process should simply exit (the child continues the run).
@@ -80,18 +99,22 @@ func applyPendingUpdate() bool {
 	if err != nil || st.IsDir() || st.Size() < 1024*1024 {
 		return false
 	}
-	// If a checksum sidecar exists, verify before applying (defense-in-depth).
-	if sumBytes, err := os.ReadFile(newPath + ".sha256"); err == nil {
-		fields := strings.Fields(string(sumBytes))
-		if len(fields) > 0 {
-			got, err := sha256Of(newPath)
-			if err != nil || !strings.EqualFold(got, fields[0]) {
-				fmt.Println("⚠️ Найдено обновление, но контрольная сумма не совпала — удаляю его.")
-				_ = os.Remove(newPath)
-				_ = os.Remove(newPath + ".sha256")
-				return false
-			}
-		}
+	// Fail closed: a staged update must carry its SHA256 sidecar and match
+	// it. checkForUpdate and promoteToHome both write the sidecar; deleting
+	// it must not bypass verification.
+	sumBytes, err := os.ReadFile(newPath + ".sha256")
+	fields := strings.Fields(string(sumBytes))
+	if err != nil || len(fields) == 0 {
+		fmt.Println("⚠️ У обновления нет контрольной суммы — удаляю его, запускаю текущую версию.")
+		_ = os.Remove(newPath)
+		return false
+	}
+	got, err := sha256Of(newPath)
+	if err != nil || !strings.EqualFold(got, fields[0]) {
+		fmt.Println("⚠️ Найдено обновление, но контрольная сумма не совпала — удаляю его.")
+		_ = os.Remove(newPath)
+		_ = os.Remove(newPath + ".sha256")
+		return false
 	}
 	oldPath := exe + ".old"
 	_ = os.Remove(oldPath)
@@ -99,7 +122,9 @@ func applyPendingUpdate() bool {
 		return false
 	}
 	if err := os.Rename(newPath, exe); err != nil {
-		_ = os.Rename(oldPath, exe)
+		if !restoreOldExe(exe, oldPath) {
+			fmt.Printf("⚠️ Не удалось вернуть старую версию: она сохранена как %s\n", oldPath)
+		}
 		return false
 	}
 	_ = os.Remove(newPath + ".sha256")
@@ -111,10 +136,13 @@ func applyPendingUpdate() bool {
 	cmd.Env = os.Environ()
 	if err := cmd.Start(); err != nil {
 		// Roll back to the old exe so next launch is consistent.
-		_ = os.Remove(exe)
-		_ = os.Rename(oldPath, exe)
-		fmt.Println("Не удалось перезапуститься:", err)
-		fmt.Println("Запустите", filepath.Base(exe), "ещё раз вручную.")
+		if restoreOldExe(exe, oldPath) {
+			fmt.Println("Не удалось перезапуститься:", err)
+			fmt.Println("Старая версия восстановлена. Запустите", filepath.Base(exe), "ещё раз вручную.")
+		} else {
+			fmt.Println("Не удалось перезапуститься:", err)
+			fmt.Printf("⚠️ Старая версия сохранена как %s — переименуйте её в %s вручную.\n", oldPath, filepath.Base(exe))
+		}
 		return false
 	}
 	os.Exit(0)

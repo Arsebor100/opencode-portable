@@ -11,6 +11,10 @@ on:
         description: "OpenCode tag to embed (e.g. v2.5.0, empty = latest)"
         required: false
         default: ""
+      launcher_version:
+        description: "Launcher version to stamp into the build (e.g. v0.3.2, empty = git describe)"
+        required: false
+        default: ""
       baseline:
         description: "Use the baseline build for older CPUs"
         type: boolean
@@ -26,6 +30,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -37,6 +43,7 @@ jobs:
         shell: pwsh
         env:
           OPENCODE_UPSTREAM_VERSION: ${{ inputs.opencode_version }}
+          OPENCODE_LAUNCHER_VERSION: ${{ inputs.launcher_version }}
           OPENCODE_BASELINE: ${{ inputs.baseline }}
         run: |
           $ver = $env:OPENCODE_UPSTREAM_VERSION
@@ -47,6 +54,8 @@ jobs:
             Output  = "dist/OpenCodePortable.exe"
           }
           if ($env:OPENCODE_BASELINE -eq "true") { $params.Baseline = $true }
+          $launcherVer = $env:OPENCODE_LAUNCHER_VERSION
+          if (-not [string]::IsNullOrWhiteSpace($launcherVer)) { $params.BuildVersion = $launcherVer }
 
           ./build.ps1 @params
 

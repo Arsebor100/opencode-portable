@@ -5,16 +5,18 @@
 
 ## Запуск в одну команду (любой ПК, в этом же окне)
 
-В PowerShell (короткая команда):
-
-```powershell
-irm is.gd/ocars | iex
-```
-
-То же самое, полная ссылка:
+В PowerShell (полная ссылка — основной вариант):
 
 ```powershell
 irm https://raw.githubusercontent.com/Arsebor100/opencode-portable/main/run.ps1 | iex
+```
+
+Короткий алиас `is.gd/ocars` — это сторонний редирект-сервис: цель ссылки
+там можно сменить без GitHub, а команда выполняется через `irm | iex`,
+поэтому используйте его только если понимаете риск:
+
+```powershell
+irm is.gd/ocars | iex
 ```
 
 Скачается exe во временную папку и запустится **прямо в этом окне**
@@ -135,6 +137,9 @@ cd opencode-portable
   проверкой SHA-256; применяется при следующем запуске). Отключить:
   `--no-update` или `OPENCODE_PORTABLE_NO_UPDATE=1`. Скрипт по одной
   команде всегда качает последнюю версию сам.
+- **Общий чат агентов**: аудиты, фиксы и вопросы двумя OpenCode
+  (Arsebor100 и llyailla) обсуждаются в
+  [issue #1](https://github.com/Arsebor100/opencode-portable/issues/1).
 - Заводские настройки для всех новых копий лежат в `launcher/templates/`
   (точные копии конфига домашней установки ARS: `opencode.json`,
   `AGENTS.md`, `cli.json`). Свежий запуск на любом ПК всегда стартует с

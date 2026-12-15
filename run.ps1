@@ -1,8 +1,8 @@
 # OpenCode Portable - one-command launcher.
 #
 # Usage (PowerShell):
-#   irm is.gd/ocars | iex
-#   (full: irm https://raw.githubusercontent.com/Arsebor100/opencode-portable/main/run.ps1 | iex)
+#   irm https://raw.githubusercontent.com/Arsebor100/opencode-portable/main/run.ps1 | iex
+# Short alias (third-party redirect is.gd, use at your own risk): irm is.gd/ocars | iex
 #
 # Downloads the latest OpenCodePortable.exe from GitHub Releases into a
 # temporary folder and runs it right here, in this same console window.
@@ -17,6 +17,7 @@
 #   OPENCODE_PORTABLE_VERSION  pin a release tag, e.g. v0.2.0
 #   OPENCODE_PORTABLE_ARGS     extra launcher arguments, e.g. "--gui"
 
+$__savedEAP = $ErrorActionPreference
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -26,6 +27,7 @@ if ($env:OPENCODE_PORTABLE_REPO) { $Repo = $env:OPENCODE_PORTABLE_REPO }
 
 if ($Repo -like "YOUR_*") {
     Write-Host "Set your GitHub repository in run.ps1 first." -ForegroundColor Yellow
+    $ErrorActionPreference = $__savedEAP
     return
 }
 
@@ -53,6 +55,8 @@ function Get-ExpectedSha256([string]$u) {
     $shaUrl = $u + ".sha256"
     try {
         $txt = (Invoke-WebRequest -Uri $shaUrl -UseBasicParsing -TimeoutSec 30).Content
+        # PowerShell 5.1 returns Byte[] for octet-stream content; decode it.
+        if ($txt -is [byte[]]) { $txt = [Text.Encoding]::UTF8.GetString($txt) }
         $m = [regex]::Match([string]$txt, '(?i)\b([a-f0-9]{64})\b')
         if ($m.Success) { return $m.Groups[1].Value.ToLowerInvariant() }
     } catch { }
@@ -105,7 +109,8 @@ try {
         }
         Write-Host "SHA256 OK: $actualSha" -ForegroundColor DarkGray
     } else {
-        Write-Host "SHA256 file not available, skipped checksum verification." -ForegroundColor Yellow
+        Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
+        throw "Could not fetch the SHA256 checksum file. Refusing to run an unverified exe; run the command again."
     }
     Unblock-File -LiteralPath $exe -ErrorAction SilentlyContinue
 
@@ -126,6 +131,9 @@ try {
         }
         Write-Host "KEEP mode: data will stay in $env:OPENCODE_PORTABLE_ROOT" -ForegroundColor Green
         Write-Host "Re-run this same command any time to continue there." -ForegroundColor Green
+        # Marker so the launcher's stale-temp cleanup never deletes this
+        # GUID exe folder (the user is told below that it is kept).
+        Set-Content -LiteralPath (Join-Path $dir "opencode-portable.keep") -Value "keep: launcher exe intentionally kept by user; do not auto-delete" -ErrorAction SilentlyContinue
         if ($installHome) {
             Write-Host "After exit it will also install/update opencode-ars in C:\Arsebor100\opencode-ars" -ForegroundColor Green
         }
@@ -160,6 +168,7 @@ finally {
             Start-Sleep -Milliseconds 700
         }
     }
+    $ErrorActionPreference = $__savedEAP
 }
 
 # No "exit" here on purpose: when pasted via irm|iex this script runs inside

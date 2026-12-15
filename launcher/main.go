@@ -351,8 +351,10 @@ func run(opts options) error {
 // folder, so it can also be removed by deleting the folder.
 const homeBaseDir = `C:\Arsebor100\opencode-ars`
 
+// The .cmd intentionally does NOT swap OpenCodePortable.exe.new itself:
+// applyPendingUpdate in the exe verifies the .sha256 sidecar (fail-closed)
+// and performs the swap. A blind batch move would bypass that check.
 const arsCmdContent = "@echo off\r\n" +
-	"if exist \"%~dp0OpenCodePortable.exe.new\" move /y \"%~dp0OpenCodePortable.exe.new\" \"%~dp0OpenCodePortable.exe\" >nul 2>&1\r\n" +
 	"\"%~dp0OpenCodePortable.exe\" %*\r\n"
 
 // promoteToHome turns a kept temp run into the permanent home install:
@@ -368,15 +370,29 @@ func promoteToHome(exePath string, root string) bool {
 	homeExe := filepath.Join(homeBaseDir, "OpenCodePortable.exe")
 	if !samePath(exePath, homeExe) {
 		if err := copyFile(exePath, homeExe); err != nil {
-			// Home exe is running right now: stage the update as .new;
-			// opencode-ars.cmd swaps it in on the next launch.
+			// Home exe is running right now: stage the update as .new (with
+			// a .sha256 sidecar); the exe itself verifies and swaps it in
+			// on the next launch (the .cmd no longer swaps blindly).
 			if err2 := copyFile(exePath, homeExe+".new"); err2 != nil {
 				fmt.Printf("Не могу скопировать exe (%v / %v).\nОставляю данные здесь: %s\n", err, err2, root)
+				return false
+			}
+			// Sidecar for the fail-closed check in applyPendingUpdate.
+			sum, serr := sha256Of(homeExe + ".new")
+			if serr != nil || sum == "" {
+				_ = os.Remove(homeExe + ".new")
+				fmt.Printf("Не могу посчитать контрольную сумму exe (%v).\nОставляю данные здесь: %s\n", serr, root)
+				return false
+			}
+			if werr := os.WriteFile(homeExe+".new.sha256", []byte(sum+"  OpenCodePortable.exe\n"), 0o644); werr != nil {
+				_ = os.Remove(homeExe + ".new")
+				fmt.Printf("Не могу записать контрольную сумму (%v).\nОставляю данные здесь: %s\n", werr, root)
 				return false
 			}
 			fmt.Println("Домашний exe сейчас запущен — обновление применится при следующем запуске opencode-ars.")
 		} else {
 			_ = os.Remove(homeExe + ".new")
+			_ = os.Remove(homeExe + ".new.sha256")
 		}
 	}
 	entries, err := os.ReadDir(root)
@@ -523,6 +539,11 @@ func cleanupStaleTemp(current string) {
 		}
 		p := filepath.Join(tmp, e.Name())
 		if samePath(p, current) {
+			continue
+		}
+		if exists(filepath.Join(p, "opencode-portable.keep")) {
+			// run.ps1 keep mode: the user was told this exe folder is kept;
+			// never auto-delete it (delete manually when done).
 			continue
 		}
 		if st, err := os.Stat(p); err == nil && st.ModTime().Before(cutoff) {
