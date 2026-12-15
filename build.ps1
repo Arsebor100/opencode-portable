@@ -155,7 +155,16 @@ try {
         $numVer = "0.0.0.0"
         if ($resolvedBuildVersion -match '^v?(\d+)\.(\d+)\.(\d+)') { $numVer = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0" }
         Write-Step "Embedding icon + version info ($numVer)"
-        & $brandingBin -64 -icon (Join-Path $launcherDir "icon.ico") -manifest (Join-Path $launcherDir "app.manifest") -company "Arsebor100" -description "OpenCode Portable" -file-version $numVer -product-version $resolvedBuildVersion -product-name "OpenCode Portable" -internal-name "OpenCodePortable" -original-name "OpenCodePortable.exe" -copyright "Copyright (c) Arsebor100" -propagate-ver-strings -o $sysoPath
+        $verParts = $numVer -split '\.'
+        $fv = [ordered]@{ Major = [int]$verParts[0]; Minor = [int]$verParts[1]; Patch = [int]$verParts[2]; Build = [int]$verParts[3] }
+        $vi = [ordered]@{
+            FixedFileInfo  = [ordered]@{ FileVersion = $fv; ProductVersion = $fv; FileFlagsMask = "3f"; FileFlags = "00"; FileOS = "040004"; FileType = "01"; FileSubType = "00" }
+            StringFileInfo = [ordered]@{ Comments = ""; CompanyName = "Arsebor100"; FileDescription = "OpenCode Portable"; FileVersion = $numVer; InternalName = "OpenCodePortable"; LegalCopyright = "Copyright (c) Arsebor100"; LegalTrademarks = ""; OriginalFilename = "OpenCodePortable.exe"; PrivateBuild = ""; ProductName = "OpenCode Portable"; ProductVersion = $resolvedBuildVersion; SpecialBuild = "" }
+            VarFileInfo    = [ordered]@{ Translation = [ordered]@{ LangID = "0409"; CharsetID = "04B0" } }
+        }
+        $viJson = Join-Path $work "versioninfo.json"
+        $vi | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $viJson -Encoding UTF8
+        & $brandingBin -64 -icon (Join-Path $launcherDir "icon.ico") -manifest (Join-Path $launcherDir "app.manifest") -o $sysoPath $viJson
         if ($LASTEXITCODE -ne 0) { throw "goversioninfo failed with exit code $LASTEXITCODE" }
     } else {
         Write-Warning "goversioninfo not found; building WITHOUT icon/version info (install: go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.7.0)"
