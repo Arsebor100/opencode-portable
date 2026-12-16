@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,29 +24,56 @@ type SessionInfo struct {
 }
 
 type sessionsResponse struct {
-	Data []SessionInfo `json:"data"`
+	Data   []SessionInfo `json:"data"`
+	Cursor struct {
+		Next     string `json:"next"`
+		Previous string `json:"previous"`
+	} `json:"cursor"`
 }
 
+// listSessions walks every page of the session list. The server paginates
+// via query-string cursor (verified live: `?limit=5&cursor=...` advances),
+// while the older `--param limit=1000` form was silently ignored - which
+// meant exports could truncate at the server's default page size. Pages
+// are deduped by ID so a server that ignores the cursor cannot loop or
+// duplicate-export the first page.
 func listSessions(oc string, env []string, workdir string) ([]SessionInfo, error) {
-	out, e, err := runCmd(oc, env, workdir,
-		"api", "get", "/api/session",
-		"--param", "limit=1000",
-		"--param", "order=desc",
-	)
-	if err != nil {
-		return nil, fmt.Errorf("%v: %s", err, strings.TrimSpace(e))
+	var all []SessionInfo
+	seen := map[string]bool{}
+	cursor := ""
+	for page := 0; page < 1000; page++ {
+		path := "/api/session?limit=200&order=desc"
+		if cursor != "" {
+			path += "&cursor=" + url.QueryEscape(cursor)
+		}
+		out, e, err := runCmd(oc, env, workdir, "api", "get", path)
+		if err != nil {
+			return nil, fmt.Errorf("%v: %s", err, strings.TrimSpace(e))
+		}
+		out = stripANSI(out)
+		start := strings.IndexByte(out, '{')
+		end := strings.LastIndexByte(out, '}')
+		if start < 0 || end <= start {
+			return nil, fmt.Errorf("сервер вернул не JSON: %s", strings.TrimSpace(out))
+		}
+		var resp sessionsResponse
+		if err := json.Unmarshal([]byte(out[start:end+1]), &resp); err != nil {
+			return nil, fmt.Errorf("не удалось разобрать список сессий: %w", err)
+		}
+		fresh := 0
+		for _, s := range resp.Data {
+			if !seen[s.ID] {
+				seen[s.ID] = true
+				all = append(all, s)
+				fresh++
+			}
+		}
+		if fresh == 0 || len(resp.Data) < 200 || resp.Cursor.Next == "" || resp.Cursor.Next == cursor {
+			break
+		}
+		cursor = resp.Cursor.Next
 	}
-	out = stripANSI(out)
-	start := strings.IndexByte(out, '{')
-	end := strings.LastIndexByte(out, '}')
-	if start < 0 || end <= start {
-		return nil, fmt.Errorf("сервер вернул не JSON: %s", strings.TrimSpace(out))
-	}
-	var resp sessionsResponse
-	if err := json.Unmarshal([]byte(out[start:end+1]), &resp); err != nil {
-		return nil, fmt.Errorf("не удалось разобрать список сессий: %w", err)
-	}
-	return resp.Data, nil
+	return all, nil
 }
 
 func filterSessions(infos []SessionInfo, since int64) []SessionInfo {

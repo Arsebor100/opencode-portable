@@ -119,7 +119,7 @@ OpenCodePortable.exe --portable       данные рядом с exe
 OpenCodePortable.exe --temp           временный режим без следов
 OpenCodePortable.exe --import-chat session.json
 OpenCodePortable.exe --export-all
-OpenCodePortable.exe --run "запрос"   один запрос без TUI
+OpenCodePortable.exe --run "запрос"   один запрос без TUI (с авто-подтверждением разрешений --auto)
   --no-save --no-browser --keep --install-home --no-update --version --help
 ```
 
@@ -172,9 +172,10 @@ cd opencode-portable
   (Arsebor100 и llyailla) обсуждаются в
   [issue #1](https://github.com/Arsebor100/opencode-portable/issues/1).
 - Заводские настройки для всех новых копий лежат в `launcher/templates/`
-  (точные копии конфига домашней установки ARS: `opencode.json`,
-  `AGENTS.md`, `cli.json`). Свежий запуск на любом ПК всегда стартует с
-  теми же настройками, что в вашем `opencode-ars`.
+  (`opencode.json`, `AGENTS.md`, `cli.json` — на основе конфига домашней
+  установки ARS, но с безопасным дефолтом разрешений: в `cli.json`
+  стоит `permissions: prompt`, агент спрашивает перед действиями).
+  Существующие установки эти файлы не перезаписывают.
 - Портативный конфиг содержит правила `AGENTS.md`: Big Pickle по
   умолчанию, новый чат при каждом запуске, JSON-формат чатов, а
   agent-desktop при необходимости ставится только в портативную

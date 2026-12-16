@@ -157,7 +157,7 @@ func printHelp() {
   OpenCodePortable.exe --temp           временный режим без следов
   OpenCodePortable.exe --import-chat session.json   импортировать чат (JSON)
   OpenCodePortable.exe --export-all     сохранить все чаты (JSON + Markdown)
-  OpenCodePortable.exe --run "запрос"   один запрос без TUI
+  OpenCodePortable.exe --run "запрос"   один запрос без TUI (с авто-подтверждением разрешений --auto)
   --no-save      не предлагать сохранять чаты
   --no-browser   не открывать браузер в GUI
   --keep         оставить данные после выхода (не удалять временную папку)
@@ -290,7 +290,7 @@ func run(opts options) error {
 	} else if portable {
 		fmt.Println("  Режим: ФЛЕШКА / съёмный диск — данные рядом с exe")
 	} else {
-		fmt.Println("  Режим: ВРЕМЕННЫЙ — на компьютере не остаётся данных")
+		fmt.Println("  Режим: ВРЕМЕННЫЙ — данные лаунчера удаляются при выходе")
 	}
 	if reason != "" {
 		fmt.Println("  " + reason)
@@ -758,7 +758,7 @@ func printMenu(portable bool, home bool, root, workdir string) {
 	} else if portable {
 		fmt.Println(" Режим: ФЛЕШКА (данные рядом с exe)")
 	} else {
-		fmt.Println(" Режим: ВРЕМЕННЫЙ (после выхода данных не останется)")
+		fmt.Println(" Режим: ВРЕМЕННЫЙ (данные лаунчера удаляются при выходе)")
 	}
 	fmt.Println(" Данные: ", root)
 	fmt.Println(" Проект: ", workdir)

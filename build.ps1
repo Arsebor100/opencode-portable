@@ -173,7 +173,7 @@ try {
     Write-Step "Building launcher (version $resolvedBuildVersion, upstream OpenCode $Version)" 
     Push-Location $launcherDir
     try {
-        & go build -trimpath -ldflags $ldflags -o $outAbs .
+        & go build -trimpath -buildvcs=false -ldflags $ldflags -o $outAbs .
         if ($LASTEXITCODE -ne 0) { throw "go build failed with exit code $LASTEXITCODE" }
     }
     finally {

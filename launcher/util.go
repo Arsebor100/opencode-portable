@@ -91,7 +91,10 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 
 // removeAllRetry deletes a temp tree and retries briefly: on Windows a
 // just-stopped service or antivirus scanner can still hold a handle for a
-// moment. Falls back to rmdir /s /q.
+// moment. Pure Go on purpose: the old `cmd /c rmdir` fallback passed the
+// path to a shell unquoted, where TEMP components with CMD-special
+// characters could be misinterpreted (external audit). A tree that
+// survives all retries is left for the next cleanupStaleTemp pass.
 func removeAllRetry(path string) {
 	for i := 0; i < 8; i++ {
 		_ = os.RemoveAll(path)
@@ -100,7 +103,6 @@ func removeAllRetry(path string) {
 		}
 		time.Sleep(time.Duration(150*(i+1)) * time.Millisecond)
 	}
-	_ = exec.Command("cmd", "/c", "rmdir", "/s", "/q", path).Run()
 }
 
 func copyFile(src, dst string) error {

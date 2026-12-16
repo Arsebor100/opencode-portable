@@ -3,7 +3,7 @@
   "animations": true,
   "session": {
     "scrollbar": true,
-    "permissions": "autoaccept"
+    "permissions": "prompt"
   },
   "diffs": {
     "tree": true
