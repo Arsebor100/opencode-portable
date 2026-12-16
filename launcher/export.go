@@ -41,6 +41,7 @@ func listSessions(oc string, env []string, workdir string) ([]SessionInfo, error
 	var all []SessionInfo
 	seen := map[string]bool{}
 	cursor := ""
+	complete := false
 	for page := 0; page < 1000; page++ {
 		path := "/api/session?limit=200&order=desc"
 		if cursor != "" {
@@ -69,9 +70,13 @@ func listSessions(oc string, env []string, workdir string) ([]SessionInfo, error
 			}
 		}
 		if fresh == 0 || len(resp.Data) < 200 || resp.Cursor.Next == "" || resp.Cursor.Next == cursor {
+			complete = true
 			break
 		}
 		cursor = resp.Cursor.Next
+	}
+	if !complete {
+		return nil, fmt.Errorf("экспорт сессий неполный: достигнут лимит пагинации (1000 страниц x 200 сессий)")
 	}
 	return all, nil
 }

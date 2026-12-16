@@ -154,7 +154,7 @@ func printHelp() {
   OpenCodePortable.exe --gui            новый чат в браузере
   OpenCodePortable.exe --work D:\proj   рабочая папка (без этого — своя папка по умолчанию)
   OpenCodePortable.exe --portable       данные рядом с exe (флешка)
-  OpenCodePortable.exe --temp           временный режим без следов
+  OpenCodePortable.exe --temp           временный режим (данные лаунчера удаляются при выходе)
   OpenCodePortable.exe --import-chat session.json   импортировать чат (JSON)
   OpenCodePortable.exe --export-all     сохранить все чаты (JSON + Markdown)
   OpenCodePortable.exe --run "запрос"   один запрос без TUI (с авто-подтверждением разрешений --auto)
@@ -167,7 +167,7 @@ func printHelp() {
 
 Режим данных определяется сам: съёмный диск — рядом с exe; C:\Arsebor100 —
 папка C:\Arsebor100\opencode-ars (команда opencode-ars); иначе временная
-папка без следов.
+папка, данные лаунчера удаляются при выходе.
 `)
 }
 

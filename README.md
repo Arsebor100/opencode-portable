@@ -116,7 +116,7 @@ OpenCodePortable.exe --continue       продолжить последний ч
 OpenCodePortable.exe --gui            новый чат в браузере
 OpenCodePortable.exe --work D:\proj   другая рабочая папка
 OpenCodePortable.exe --portable       данные рядом с exe
-OpenCodePortable.exe --temp           временный режим без следов
+OpenCodePortable.exe --temp           временный режим (данные лаунчера удаляются при выходе)
 OpenCodePortable.exe --import-chat session.json
 OpenCodePortable.exe --export-all
 OpenCodePortable.exe --run "запрос"   один запрос без TUI (с авто-подтверждением разрешений --auto)
